@@ -15,7 +15,7 @@ import { createPortals, uuid } from './providers.mjs';
 import { createAnore } from './anore.mjs';
 import { createDemo } from './demo.mjs';
 import { createTelegramMarketplace, telegramConfig } from './telegram-catalog.mjs';
-import { createCatalogSnapshot } from './catalog-snapshot.mjs';
+import { catalogQuery, createCatalogIndex } from './catalog-index.mjs';
 
 class HttpError extends Error {
   constructor(status, code) {
@@ -77,7 +77,7 @@ export function createApi({
 } = {}) {
   if (database !== ':memory:') mkdirSync(dirname(database), { recursive: true });
   const db = new DatabaseSync(database);
-  const snapshot = marketplace?.refreshCatalog && createCatalogSnapshot(db, marketplace, now);
+  const catalogIndex = marketplace?.catalog && createCatalogIndex(db, marketplace.catalog, { now });
   db.exec(`
     PRAGMA busy_timeout = 3000;
     CREATE TABLE IF NOT EXISTS username_requests (
@@ -222,8 +222,13 @@ export function createApi({
         });
       }
       if (path === '/api/v1/checkout/listings') {
+        let query;
+        if (catalogIndex) {
+          try { query = catalogQuery(url.searchParams); }
+          catch { throw new HttpError(422, 'invalid_catalog_query'); }
+        }
         const [catalog, rate] = await Promise.all([
-          Promise.resolve().then(async () => snapshot ? snapshot.read() : {
+          Promise.resolve().then(async () => catalogIndex ? catalogIndex.read(query) : {
             items: await marketplace.list(), observedAt: marketplace.catalogObservedAt?.()
           }).catch(error => {
             console.warn('Marketplace catalog:', error.message);
@@ -234,7 +239,8 @@ export function createApi({
         if (!rate || rate.stale) throw new HttpError(503, 'rate_unavailable');
         return json(response, 200, {
           source: marketplace.source ?? 'Portals', mode: demo ? 'demo' : commerce ? 'live' : 'catalog',
-          rate, observedAt: catalog.observedAt ?? new Date(now()).toISOString(),
+          rate, observedAt: catalogIndex ? catalog.observedAt : catalog.observedAt ?? new Date(now()).toISOString(),
+          ...(catalogIndex && { paginated: true, nextCursor: catalog.nextCursor, waiting: catalog.waiting }),
           ...(catalog.stale && { stale: true }),
           items: catalog.items.map(item => ({ ...item, amountRubKopecks: priceRub(item.priceNanoTon, rate.rate) }))
         });
@@ -296,9 +302,9 @@ export function createApi({
       return json(response, 500, { error: 'internal_error' });
     }
   });
-  if (snapshot) server.once('listening', () => snapshot.start());
+  if (catalogIndex) server.once('listening', () => catalogIndex.start());
   server.on('close', () => {
-    snapshot?.stop();
+    catalogIndex?.stop();
     if (timer) clearInterval(timer);
     if (activeWork) activeWork.finally(() => db.close());
     else db.close();

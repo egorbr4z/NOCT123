@@ -39,6 +39,9 @@ const sort = $('#sort');
 const empty = $('#empty');
 const savedToggle = $('#saved-toggle');
 const showAll = $('#show-all');
+const catalogTail = $('#catalog-tail');
+const catalogProgress = $('#catalog-progress');
+const catalogRetry = $('#catalog-retry');
 const modal = $('#modal');
 const modalContent = $('#modal-content');
 const modalFrame = $('.modal-frame');
@@ -51,6 +54,8 @@ const sorters = {
 };
 const officialArtwork = slug => `assets/${slug}.webp`;
 let shopGifts = [];
+let remoteCatalog = false;
+let feed;
 let showAllGifts = false;
 let savedOnly = false;
 let catalogRevision = 0;
@@ -217,7 +222,7 @@ function picture(gift, extraClass = '') {
   const image = gift.imageUrl ? safeHttps(gift.imageUrl) : officialArtwork(gift.slug);
   return `<span class="gift-picture ${extraClass}">
     <span class="gift-placeholder" ${image ? 'hidden' : ''}>${symbol('gift')}<span>Изображение недоступно</span></span>
-    ${image ? `<img src="${escapeHtml(image)}" alt="" decoding="async">` : ''}
+    ${image ? `<img src="${escapeHtml(image)}" alt="" decoding="async" ${extraClass ? '' : 'loading="lazy"'}>` : ''}
   </span>`;
 }
 
@@ -230,7 +235,16 @@ function handleArtwork(container) {
   }
 }
 
-async function renderGifts(animate = true) {
+const giftCard = (gift, index) => `<article class="gift-card" data-scroll style="--delay:${index % 4 * 65}ms">
+    <button class="gift-open" type="button" data-open-gift="${gift.slug}" aria-label="Открыть ${escapeHtml(gift.name)} №${gift.serial}">
+      ${picture(gift)}
+      <span class="gift-info"><span class="gift-name">${escapeHtml(gift.name)}</span><span class="gift-serial">#${gift.serial}</span>
+      ${Number.isSafeInteger(gift.amountRubKopecks) ? `<strong class="listing-price">${money(gift.amountRubKopecks)}</strong>` : ''}</span>
+    </button>
+    <button class="icon-button favorite" type="button" aria-label="Избранное: ${escapeHtml(gift.name)}" aria-pressed="${favoriteSlugs.has(gift.slug)}" data-favorite="${gift.slug}">${symbol('heart')}</button>
+  </article>`;
+
+async function renderGifts(animate = true, initialPage) {
   const revision = ++catalogRevision;
   const query = search.value.trim().toLowerCase().replace(/^#/, '');
   const inDefaultView = !savedOnly && !query && sort.value === 'featured';
@@ -243,20 +257,18 @@ async function renderGifts(animate = true) {
     animations.get(catalogResults)?.cancel();
     catalogResults.style.opacity = '1';
   }
+  if (remoteCatalog) {
+    startFeed({ query, sort: sort.value, favorites: savedOnly }, initialPage);
+    if (animate) await fade(catalogResults, 1, 320);
+    return;
+  }
   const filtered = shopGifts.filter(gift => {
     const label = `${gift.name} ${gift.serial}`.toLowerCase().replace('’', "'");
     return (!savedOnly || favoriteSlugs.has(gift.slug)) && label.includes(query.replace('’', "'"));
   });
   if (sorters[sort.value]) filtered.sort(sorters[sort.value]);
   const visible = showAllGifts || !inDefaultView ? filtered : filtered.slice(0, 4);
-  grid.innerHTML = visible.map((gift, index) => `<article class="gift-card" data-scroll style="--delay:${index % 4 * 65}ms">
-    <button class="gift-open" type="button" data-open-gift="${gift.slug}" aria-label="Открыть ${escapeHtml(gift.name)} №${gift.serial}">
-      ${picture(gift)}
-      <span class="gift-info"><span class="gift-name">${escapeHtml(gift.name)}</span><span class="gift-serial">#${gift.serial}</span>
-      ${Number.isSafeInteger(gift.amountRubKopecks) ? `<strong class="listing-price">${money(gift.amountRubKopecks)}</strong>` : ''}</span>
-    </button>
-    <button class="icon-button favorite" type="button" aria-label="Избранное: ${escapeHtml(gift.name)}" aria-pressed="${favoriteSlugs.has(gift.slug)}" data-favorite="${gift.slug}">${symbol('heart')}</button>
-  </article>`).join('');
+  grid.innerHTML = visible.map(giftCard).join('');
   handleArtwork(grid);
   empty.hidden = visible.length > 0 || !shopGifts.length;
   empty.textContent = savedOnly && !favoriteSlugs.size ? 'Здесь появятся подарки, отмеченные сердцем.' : 'Подарки по этим условиям не найдены.';
@@ -369,7 +381,8 @@ grid.addEventListener('click', event => {
   }
   const target = event.target.closest('[data-open-gift]');
   if (target) {
-    const gift = shopGifts.find(item => item.slug === target.dataset.openGift);
+    const slug = target.dataset.openGift;
+    const gift = feed?.gifts.get(slug) ?? shopGifts.find(item => item.slug === slug);
     if (gift) openGift(gift);
   }
 });
@@ -464,18 +477,191 @@ let orderPoll;
 let lastOrderId;
 try { lastOrderId = localStorage.getItem('noct:last-order'); } catch {}
 
-async function api(path, body, key) {
+async function api(path, body, key, signal) {
   if (location.protocol === 'file:') throw new Error('Open the storefront from the API server');
+  const timeout = AbortSignal.timeout(24000);
   const response = await fetch('/api/v1' + path, {
     ...(body !== undefined && { method: 'POST', body: JSON.stringify(body), headers: {
       'Content-Type': 'application/json', ...(key && { 'Idempotency-Key': key })
     } }),
-    signal: AbortSignal.timeout(24000)
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout
   });
   const data = await response.json();
   if (!response.ok) throw Object.assign(new Error(data.error), { code: data.error, status: response.status, data });
   return data;
 }
+
+const feedPageSize = 24;
+const pageMargin = 720;
+const catalogPages = new Map();
+const pageObserver = new IntersectionObserver(entries => {
+  for (const entry of entries) {
+    const page = catalogPages.get(entry.target);
+    if (!page) continue;
+    page.near = entry.isIntersecting;
+    updateCatalogPage(page);
+  }
+}, { rootMargin: `${pageMargin}px 0px` });
+const tailObserver = new IntersectionObserver(([entry]) => {
+  if (entry.isIntersecting) scheduleNextPage();
+}, { rootMargin: '550px 0px' });
+tailObserver.observe(catalogTail);
+
+function reservePageSpace(page) {
+  const width = grid.clientWidth;
+  const layout = getComputedStyle(giftsSection);
+  const columns = Number(layout.getPropertyValue('--gift-columns')) || 4;
+  const gap = parseFloat(layout.getPropertyValue('--gift-gap')) || 0;
+  const rows = Math.ceil(page.items.length / columns);
+  const cardWidth = (width - (columns - 1) * gap) / columns;
+  const height = page.width === width && page.measured
+    ? page.measured : rows * (cardWidth / 1.08 + 99) + (rows - 1) * gap;
+  page.element.style.height = `${height}px`;
+}
+
+function updateCatalogPage(page) {
+  if (page.near && !page.mounted) {
+    page.element.style.height = '';
+    page.element.innerHTML = page.items.map(giftCard).join('');
+    handleArtwork(page.element);
+    page.mounted = true;
+    scheduleScrollEffects();
+  } else if (!page.near && page.mounted && !page.element.contains(document.activeElement)) {
+    page.measured = page.element.offsetHeight;
+    page.measuredCount = page.items.length;
+    page.width = grid.clientWidth;
+    reservePageSpace(page);
+    page.element.replaceChildren();
+    page.mounted = false;
+  }
+}
+
+grid.addEventListener('focusout', event => {
+  const page = catalogPages.get(event.target.closest('.catalog-page'));
+  if (page) queueMicrotask(() => updateCatalogPage(page));
+});
+window.addEventListener('resize', () => {
+  for (const page of catalogPages.values()) if (!page.mounted) reservePageSpace(page);
+});
+
+function appendCatalogCards(state, items) {
+  for (const gift of items) {
+    if (state.gifts.has(gift.slug)) continue;
+    state.gifts.set(gift.slug, gift);
+    let page = state.lastPage;
+    if (!page || page.items.length === feedPageSize) {
+      const element = document.createElement('div');
+      element.className = 'catalog-page gift-grid';
+      page = { element, items: [] };
+      state.lastPage = page;
+      catalogPages.set(element, page);
+      grid.append(element);
+      pageObserver.observe(element);
+    }
+    page.items.push(gift);
+  }
+  // Only the last page of the previous response can already have mounted cards.
+  for (let element = state.appendFrom ?? grid.firstElementChild; element; element = element.nextElementSibling) {
+    const page = catalogPages.get(element);
+    if (page.mounted) {
+      const count = element.childElementCount;
+      element.insertAdjacentHTML('beforeend', page.items.slice(count).map((gift, index) => giftCard(gift, count + index)).join(''));
+      for (const card of [...element.children].slice(count)) handleArtwork(card);
+    } else {
+      if (page.measuredCount !== page.items.length) page.measured = null;
+      reservePageSpace(page);
+    }
+  }
+  state.appendFrom = state.lastPage?.element;
+  scheduleScrollEffects();
+}
+
+function parseCatalogItems(response) {
+  const checkout = ['demo', 'live'].includes(response.mode);
+  return response.items.map(item => ({
+    ...item, checkout, slug: item.sourceId ?? item.slug, source: response.source,
+    amountRubKopecks: item.amountRubKopecks ?? item.estimatedPriceRubKopecks
+  })).filter(item => /^[a-z0-9-]+$/.test(item.slug) && Number.isSafeInteger(item.serial) && typeof item.name === 'string');
+}
+
+function catalogNote(response, itemCount) {
+  $('#catalog-note').textContent = response.stale ? 'Показываем последнее обновление. Наличие и цена проверяются при заказе.' :
+    response.mode === 'demo' ? 'Деморежим. Покупки и доставка тестовые.' :
+      response.mode === 'catalog' ? `Лоты ${response.source}. Оформление заказа пока недоступно.` :
+        !response.paginated && !itemCount ? 'Пока нет доступных подарков.' :
+          response.source === 'Fragment' ? 'Лоты Fragment. Рублёвые цены справочные.' : '';
+}
+
+function scheduleNextPage() {
+  const state = feed;
+  if (!state || state.loading || state.finished || state.failed || state.timer) return;
+  if (catalogTail.getBoundingClientRect().top > innerHeight + 550) return;
+  state.timer = setTimeout(() => {
+    state.timer = undefined;
+    if (state === feed && catalogTail.getBoundingClientRect().top <= innerHeight + 550) void loadFeedPage(state);
+  }, state.waiting ? 4000 : 0);
+}
+
+async function loadFeedPage(state, initialPage) {
+  if (state.loading) return;
+  state.loading = true;
+  state.failed = false;
+  catalogRetry.hidden = true;
+  catalogProgress.textContent = 'Загружаем подарки…';
+  const params = new URLSearchParams({ q: state.query, sort: state.sort });
+  const fetchPage = () => api('/checkout/listings?' + params, undefined, undefined, state.abort.signal);
+  try {
+    if (state.favorites) {
+      const slugs = [...favoriteSlugs].filter(slug => /^[a-z0-9]{1,80}-[1-9][0-9]{0,15}$/.test(slug));
+      const items = [];
+      for (let from = 0; from < slugs.length; from += feedPageSize) {
+        params.set('slugs', slugs.slice(from, from + feedPageSize).join(','));
+        items.push(...parseCatalogItems(await fetchPage()));
+      }
+      if (feed !== state) return;
+      if (sorters[state.sort]) items.sort(sorters[state.sort]);
+      appendCatalogCards(state, items);
+      state.finished = true;
+    } else {
+      if (state.cursor) params.set('cursor', state.cursor);
+      const response = initialPage ?? await fetchPage();
+      if (feed !== state) return;
+      catalogNote(response, response.items.length);
+      appendCatalogCards(state, parseCatalogItems(response));
+      state.cursor = response.nextCursor;
+      state.waiting = response.waiting;
+      state.finished = !state.cursor && !state.waiting;
+    }
+    catalogProgress.textContent = '';
+    catalogTail.hidden = state.finished;
+    empty.hidden = Boolean(state.gifts.size) || !state.finished;
+    empty.textContent = state.favorites && !favoriteSlugs.size ? 'Здесь появятся подарки, отмеченные сердцем.' :
+      state.favorites || state.query ? 'Подарки по этим условиям не найдены.' : 'Пока нет доступных подарков.';
+  } catch (error) {
+    if (feed !== state || state.abort.signal.aborted) return;
+    state.failed = true;
+    catalogProgress.textContent = messages[error.code] ?? 'Не удалось загрузить подарки.';
+    catalogRetry.hidden = false;
+  } finally {
+    state.loading = false;
+    if (feed === state) scheduleNextPage();
+  }
+}
+
+function startFeed(options, initialPage) {
+  clearTimeout(feed?.timer);
+  feed?.abort.abort();
+  pageObserver.disconnect();
+  catalogPages.clear();
+  grid.classList.remove('gift-grid');
+  grid.replaceChildren();
+  empty.hidden = true;
+  catalogTail.hidden = false;
+  feed = { ...options, abort: new AbortController(), gifts: new Map() };
+  void loadFeedPage(feed, initialPage);
+}
+
+catalogRetry.addEventListener('click', () => { if (feed) void loadFeedPage(feed); });
 
 async function loadCatalog() {
   const note = $('#catalog-note');
@@ -487,16 +673,14 @@ async function loadCatalog() {
       if (error.status !== 404) throw error;
       response = await api('/listings');
     }
-    const checkout = ['demo', 'live'].includes(response.mode);
-    shopGifts = response.items.map(item => ({
-      ...item, checkout, slug: item.sourceId ?? item.slug, source: response.source,
-      amountRubKopecks: item.amountRubKopecks ?? item.estimatedPriceRubKopecks
-    })).filter(item => /^[a-z0-9-]+$/.test(item.slug) && Number.isSafeInteger(item.serial) && typeof item.name === 'string');
-    note.textContent = response.stale ? 'Показываем последнее обновление. Наличие и цена проверяются при заказе.' :
-      !shopGifts.length ? 'Пока нет доступных подарков.' :
-      response.mode === 'demo' ? 'Деморежим. Покупки и доставка тестовые.' :
-        response.mode === 'catalog' ? `Лоты ${response.source === 'Telegram' ? 'Telegram' : 'Portals'}. Оформление заказа пока недоступно.` :
-          checkout ? '' : 'Лоты Fragment. Рублёвые цены справочные.';
+    remoteCatalog = response.paginated === true;
+    if (remoteCatalog) {
+      const initialPage = !savedOnly && !search.value.trim() && sort.value === 'featured' ? response : undefined;
+      await renderGifts(false, initialPage);
+      return;
+    }
+    shopGifts = parseCatalogItems(response);
+    catalogNote(response, shopGifts.length);
   } catch (error) {
     note.textContent = location.protocol === 'file:' ? 'Для оформления открой витрину через запущенный сервер NOCT.' :
       messages[error.code] ?? 'Каталог временно недоступен.';

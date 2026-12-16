@@ -117,7 +117,12 @@ h2 { font-size: clamp(2rem, 3.75vw, 3.25rem); line-height: 1.08; letter-spacing:
 .sort select { appearance: none; padding-right: 17px; }
 .sort select option { background: var(--panel); color: var(--ink); }
 .chevron { pointer-events: none; position: absolute; right: 9px; font-size: 13px; }
-.gift-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+.catalog { --gift-columns: 4; --gift-gap: 14px; }
+.gift-grid { display: grid; grid-template-columns: repeat(var(--gift-columns), minmax(0, 1fr)); gap: var(--gift-gap); }
+.catalog-page + .catalog-page { margin-top: var(--gift-gap); }
+.catalog-tail { min-height: 1px; color: var(--muted); text-align: center; }
+.catalog-tail:not([hidden]):has([role="status"]:not(:empty)) { padding-block: 16px; }
+.catalog-tail button { margin-left: 8px; }
 .gift-card { position: relative; overflow: hidden; min-width: 0; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); transition: border-color .23s ease; }
 .gift-card:hover { border-color: #5a739c; }
 .gift-open { width: 100%; padding: 0; border: 0; background: none; text-align: left; display: block; }
@@ -257,7 +262,7 @@ dialog:has(.gift-detail) { width: min(840px, calc(100% - 32px)); }
   .hero-inner { padding-block: 44px; }
   h1 { font-size: 6.75vw; }
   .hero-copy p { font-size: 16px; }
-  .gift-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .catalog { --gift-columns: 2; }
   .username-copy { padding: 27px 23px; }
   .footer-inner { padding-block: 15px; flex-wrap: wrap; }
 }
@@ -285,7 +290,7 @@ dialog:has(.gift-detail) { width: min(840px, calc(100% - 32px)); }
   .catalog-controls { width: 100%; }
   .search { flex: 1; min-width: 0; }
   .search input { width: 100%; }
-  .gift-grid { gap: 8px; }
+  .catalog { --gift-gap: 8px; }
   .gift-name { font-size: 14px; }
   .gift-info { padding: 10px; }
   .favorite { top: 6px; right: 6px; width: 30px; height: 30px; }

@@ -4,10 +4,11 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { test } from 'node:test';
 import { createApi } from '../src/server.mjs';
 import { createTelegramCatalog, createTelegramResale } from '../src/telegram-catalog.mjs';
-import { createCatalogSnapshot } from '../src/catalog-snapshot.mjs';
+import { catalogQuery, createCatalogIndex } from '../src/catalog-index.mjs';
 
 const collection = { _: 'starGift', id: 11n, availabilityResale: 5n };
 const gift = {
@@ -22,27 +23,28 @@ const gift = {
   resellAmount: [{ _: 'starsAmount', amount: 800n }, { _: 'starsTonAmount', amount: 8_125_000_000n }]
 };
 
-test('Telegram catalog keeps TON listings, caches the result and enforces a single fetch', async () => {
+test('Telegram catalog keeps TON listings and exposes the upstream cursor', async () => {
   const methods = [];
   const catalog = createTelegramCatalog({
-    now: () => 0,
     async call(method) {
       methods.push(method);
       if (method._ === 'payments.getStarGifts') return { gifts: [
         collection, { _: 'starGift', id: 77n, availabilityResale: 0n }
       ] };
-      return { users: [{ id: 7n, username: 'test_owner' }], gifts: [
+      return { nextOffset: 'telegram-page-2', users: [{ id: 7n, username: 'test_owner' }], gifts: [
         gift, { ...gift, slug: 'InstantRamen-43', num: 43, resellAmount: [{ _: 'starsAmount', amount: 800n }] },
         { ...gift, slug: 'InstantRamen-44', num: 44, burned: true }
       ] };
     }
   });
-  const [items, repeated] = await Promise.all([catalog.list(), catalog.list()]);
-  assert.equal(items, repeated);
-  assert.equal(await catalog.list(), items);
+  const [firstCollection] = await catalog.collections();
+  const { items, nextOffset } = await catalog.page(firstCollection, '');
+  assert.equal(nextOffset, 'telegram-page-2');
+  await catalog.page(firstCollection, nextOffset);
   assert.deepEqual(methods, [
     { _: 'payments.getStarGifts', hash: 0 },
-    { _: 'payments.getResaleStarGifts', giftId: 11n, offset: '', limit: 25 }
+    { _: 'payments.getResaleStarGifts', giftId: 11n, offset: '', limit: 50 },
+    { _: 'payments.getResaleStarGifts', giftId: 11n, offset: 'telegram-page-2', limit: 50 }
   ]);
   assert.equal(items.length, 1);
   assert.equal(items[0].priceNanoTon, '8125000000');
@@ -59,26 +61,29 @@ test('Telegram catalog keeps TON listings, caches the result and enforces a sing
   });
 });
 
-test('Telegram search honors a flood wait without repeating calls', async () => {
-  let time = 0;
+test('Telegram index serves requests during a flood wait without additional RPCs', async t => {
   let calls = 0;
-  const catalog = createTelegramCatalog({
-    now: () => time,
-    async call() { calls++; throw new Error('FLOOD_WAIT_45'); }
-  });
-  await assert.rejects(() => catalog.list(), /FLOOD_WAIT/);
-  time = 44_999;
-  await assert.rejects(() => catalog.list(), /FLOOD_WAIT/);
-  assert.equal(calls, 1);
-  time++;
-  await assert.rejects(() => catalog.list(), /FLOOD_WAIT/);
-  assert.equal(calls, 2);
+  const db = new DatabaseSync(':memory:');
+  const index = createCatalogIndex(db, {
+    async collections() { calls++; throw new Error('FLOOD_WAIT_45'); }
+  }, { pageIntervalMs: 1 });
+  t.after(() => { index.stop(); db.close(); });
+  index.start();
+  await sleep(20);
+  for (let i = 0; i !== 3; i++) {
+    const result = index.read(catalogQuery(new URLSearchParams()));
+    assert.deepEqual(result.items, []);
+    assert.equal(result.waiting, true);
+    assert.equal(result.stale, true);
+    assert.equal(calls, 1);
+  }
 });
 
 test('Telegram listings appear with ruble prices but checkout is disabled', async t => {
-  const marketplace = createTelegramCatalog({
+  const catalog = createTelegramCatalog({
     async call(method) { return { gifts: [method._ === 'payments.getStarGifts' ? collection : gift] }; }
   });
+  const marketplace = { source: 'Telegram', catalog };
   const server = createApi({ marketplace, database: ':memory:',
     readRate: async () => ({ rate: '58.000', stale: false }) });
   server.listen(0, '127.0.0.1');
@@ -87,9 +92,10 @@ test('Telegram listings appear with ruble prices but checkout is disabled', asyn
   const base = `http://127.0.0.1:${server.address().port}/api/v1`;
   const response = await fetch(base + '/checkout/listings');
   assert.equal(response.status, 200);
-  const { source, mode, items: [item] } = await response.json();
+  const { source, mode, paginated, items: [item] } = await response.json();
   assert.equal(source, 'Telegram');
   assert.equal(mode, 'catalog');
+  assert.equal(paginated, true);
   assert.equal(item.amountRubKopecks, 47125);
   const order = await fetch(base + '/orders', {
     method: 'POST',
@@ -101,31 +107,54 @@ test('Telegram listings appear with ruble prices but checkout is disabled', asyn
   assert.equal((await order.json()).error, 'checkout_unavailable');
 });
 
-test('Telegram snapshot persists and serves stale data without calling Telegram', async t => {
+test('Telegram index paginates beyond 60 gifts and persists after restart', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'noct-catalog-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const path = join(dir, 'catalog.sqlite');
   const firstDb = new DatabaseSync(path);
-  const items = [{ id: 'telegram:InstantRamen-42' }];
   const initialTime = 5000;
-  const snapshot = createCatalogSnapshot(firstDb, {
-    refreshCatalog: async () => items,
-    catalogObservedAt: () => new Date(initialTime).toISOString()
-  }, () => initialTime);
-  assert.equal(snapshot.read(), null);
-  snapshot.start();
-  await Promise.resolve();
-  snapshot.stop();
-  assert.deepEqual(snapshot.read().items, items);
-  firstDb.close();
-
+  const collections = Array.from({ length: 10 }, (_, index) => BigInt(index + 1));
+  const offsets = [];
+  const index = createCatalogIndex(firstDb, {
+    collections: async () => collections,
+    async page(id, offset) {
+      offsets.push([id, offset]);
+      const start = Number(id) * 100 + (offset ? 7 : 0);
+      return { nextOffset: offset ? null : 'next', items: Array.from({ length: 7 }, (_, position) => {
+        const serial = start + position;
+        return { id: 'telegram:InstantRamen-' + serial, sourceId: 'instantramen-' + serial, name: 'Instant Ramen', serial };
+      }) };
+    }
+  }, { now: () => initialTime, pageIntervalMs: 1 });
+  const first = catalogQuery(new URLSearchParams({ sort: 'serial' }));
+  assert.equal(index.read(first).waiting, true);
+  try {
+    index.start();
+    for (let attempt = 0; attempt < 100 && offsets.length < 20; attempt++) await sleep(5);
+    assert.equal(offsets.length, 20);
+  } finally {
+    index.stop();
+    firstDb.close();
+  }
   const restoredDb = new DatabaseSync(path);
   try {
-    const restored = createCatalogSnapshot(restoredDb, {}, () => initialTime + 125_000);
-    assert.deepEqual(restored.read(), { items, observedAt: new Date(initialTime).toISOString(), stale: true });
-  } finally {
-    restoredDb.close();
-  }
+    const restored = createCatalogIndex(restoredDb, {}, { now: () => initialTime + 125_000 });
+    const serials = [];
+    let response = restored.read(first);
+    for (let page = 0; page < 8; page++) {
+      assert.equal(response.stale, true);
+      assert.equal(response.waiting, false);
+      assert.ok(response.items.length <= 24);
+      serials.push(...response.items.map(item => item.serial));
+      if (!response.nextCursor) break;
+      response = restored.read(catalogQuery(new URLSearchParams({ sort: 'serial', cursor: response.nextCursor })));
+    }
+    assert.equal(serials.length, 140);
+    assert.equal(new Set(serials).size, 140);
+    assert.deepEqual(serials, [...serials].sort((a, b) => a - b));
+    const query = catalogQuery(new URLSearchParams({ q: '#1008' }));
+    assert.deepEqual(restored.read(query).items.map(item => item.serial), [1008]);
+  } finally { restoredDb.close(); }
 });
 
 test('Telegram resale validates the payment form, receiver and delivery', async () => {

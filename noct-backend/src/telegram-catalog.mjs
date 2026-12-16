@@ -90,54 +90,24 @@ function listing(gift, owners) {
   };
 }
 
-export function createTelegramCatalog({ call, now = Date.now }) {
-  let items;
-  let loadedAt;
-  let nextAttempt = -Infinity;
-  let pending;
-  let lastError;
-
-  async function load() {
-    try {
-      const options = { floodSleepThreshold: 0, abortSignal: AbortSignal.timeout(15000) };
-      const kinds = await call({ _: 'payments.getStarGifts', hash: 0 }, options);
-      if (!Array.isArray(kinds.gifts)) throw new Error('Unexpected Telegram gift list');
-      const collections = kinds.gifts.filter(gift => gift._ === 'starGift' && Number(gift.availabilityResale ?? 0) > 0)
-        .sort((a, b) => Number(b.availabilityResale) - Number(a.availabilityResale)).slice(0, 8);
-      const results = new Map();
-      for (const gift of collections) {
-        const page = await call({ _: 'payments.getResaleStarGifts', giftId: gift.id, offset: '', limit: 25 }, options);
-        const owners = ownersFor(page);
-        for (const entry of page.gifts) {
-          const item = listing(entry, owners);
-          if (item) results.set(item.id, item);
-        }
-      }
-      items = [...results.values()].sort((a, b) => {
-        const difference = BigInt(a.priceNanoTon) - BigInt(b.priceNanoTon);
-        return difference < 0n ? -1 : difference > 0n ? 1 : 0;
-      }).slice(0, 60);
-      loadedAt = now();
-      nextAttempt = loadedAt + 60_000;
-      lastError = undefined;
-      return items;
-    } catch (error) {
-      const floodWait = /FLOOD_WAIT_(\d+)/.exec(error.message);
-      nextAttempt = now() + Math.max(30_000, floodWait ? Number(floodWait[1]) * 1000 : 0);
-      lastError = error;
-      throw error;
-    }
-  }
-
+export function createTelegramCatalog({ call }) {
   return {
     source: 'Telegram',
-    list() {
-      if (pending) return pending;
-      if (now() < nextAttempt) return lastError ? Promise.reject(lastError) : items;
-      pending = load().finally(() => { pending = undefined; });
-      return pending;
+    async collections() {
+      const result = await call({ _: 'payments.getStarGifts', hash: 0 }, rpcOptions());
+      if (!Array.isArray(result.gifts)) throw new Error('Unexpected Telegram gift collections');
+      return result.gifts.filter(gift => gift._ === 'starGift' && Number(gift.availabilityResale ?? 0) > 0)
+        .sort((a, b) => Number(b.availabilityResale) - Number(a.availabilityResale)).map(gift => gift.id);
     },
-    catalogObservedAt: () => loadedAt === undefined ? undefined : new Date(loadedAt).toISOString()
+    async page(giftId, offset) {
+      const result = await call({ _: 'payments.getResaleStarGifts', giftId, offset, limit: 50 }, rpcOptions());
+      if (!Array.isArray(result.gifts)) throw new Error('Unexpected Telegram resale page');
+      const owners = ownersFor(result);
+      return {
+        items: result.gifts.map(gift => listing(gift, owners)).filter(Boolean),
+        nextOffset: result.nextOffset || null
+      };
+    }
   };
 }
 
@@ -239,7 +209,7 @@ export function createTelegramMarketplace(config) {
   }
   const catalog = createTelegramCatalog({ call });
   return {
-    ...catalog, ...createTelegramResale(call), refreshCatalog: catalog.list,
+    source: 'Telegram', catalog, ...createTelegramResale(call),
     close: async () => {
       const connected = await connecting?.catch(() => undefined);
       await connected?.destroy();
