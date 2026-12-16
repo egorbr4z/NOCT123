@@ -84,17 +84,23 @@ npm start
 
 Каталог читает официальный вторичный рынок Telegram через MTProto. Создайте приложение для своего аккаунта в [my.telegram.org](https://my.telegram.org/apps), чтобы получить `api_id` и `api_hash`. Для этого режима нужен пользовательский сеанс. Токен бота для чтения перепродаж не подходит. [Метод Telegram](https://core.telegram.org/method/payments.getResaleStarGifts)
 
-Из папки `noct-backend` в Bash:
+Из корня репозитория в Bash:
 
 ```bash
+cd noct-backend
 npm ci
-read -rp 'Telegram API ID: ' TELEGRAM_API_ID
-read -rsp 'Telegram API hash: ' TELEGRAM_API_HASH
-printf '\n'
-export TELEGRAM_API_ID TELEGRAM_API_HASH
-npm run telegram:login
-NOCT_CATALOG_SOURCE=telegram npm start
+if [ ! -e .env ]; then (umask 077; cp .env.example .env); fi
+nano .env
 ```
+
+Заполните в `noct-backend/.env` поля `TELEGRAM_API_ID` и `TELEGRAM_API_HASH`. Шаблон уже содержит `NOCT_CATALOG_SOURCE=telegram` и внутренний порт `3000`. Затем из той же папки:
+
+```bash
+npm run telegram:login
+npm start
+```
+
+Обе команды читают `.env` из папки `noct-backend`. Переменные, уже заданные в оболочке или настройках службы, имеют приоритет. Если запускаете через systemd, укажите папку `noct-backend` в `WorkingDirectory` и используйте `npm start` либо передайте Node параметр `--env-file-if-exists=.env`.
 
 Для входа введите номер, код и, если Telegram запросит, пароль двухэтапной проверки в своём терминале. Сеанс хранится в `data/telegram.session`. Для службы используйте постоянный путь через `TELEGRAM_SESSION_FILE` и запускайте инициализацию под тем же пользователем. Храните хеш и файл сеанса вне Git. Уберите `NOCT_CHECKOUT_DEMO`, `NOCT_TEST_PAYMENTS` и настройки Anore из окружения этого процесса.
 

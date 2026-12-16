@@ -25,4 +25,6 @@ npm start
 
 Исходники витрины находятся в `frontend/`. После изменений выполните `node scripts/build-frontend.cjs` из корня репозитория, чтобы обновить `NOCT.html`.
 
+Настройки живого каталога хранятся в `noct-backend/.env`. Скопируйте [шаблон](noct-backend/.env.example) по [инструкции для Telegram](noct-backend/README.md#живой-каталог-telegram-без-оплаты).
+
 Параметры оплаты Anore, выдачи Portals и развёртывания описаны в [инструкции бэкенда](noct-backend/README.md).
