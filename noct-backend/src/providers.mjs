@@ -16,7 +16,12 @@ function client(base, authorization, fetcher) {
       signal: AbortSignal.timeout(8000),
       redirect: 'error'
     });
-    if (!response.ok) throw new Error(`Provider HTTP ${response.status}`);
+    if (!response.ok) {
+      const error = await response.json().catch(() => null);
+      const code = typeof error?.code === 'string' && /^PARTNER_[A-Z_]{1,60}$/.test(error.code)
+        ? ` (${error.code})` : '';
+      throw new Error(`Portals HTTP ${response.status}${code}`);
+    }
     return response.json();
   };
 }
@@ -44,10 +49,12 @@ export function createPortals({ token, fetcher = fetch, now = Date.now }) {
     return result;
   }
   function normalize(item) {
-    if (!uuid.test(item.id) || item.status !== 'listed' || item.is_owned || item.ton_address) return null;
+    if (!uuid.test(item.id) || item.status !== 'listed' || item.is_owned ||
+        item.ton_address || item.import_source === 'onchain') return null;
     if (item.unlocks_at && !(Date.parse(item.unlocks_at) <= now())) return null;
     const priceNanoTon = typeof item.price === 'string' && nanoTon(item.price);
-    if (!priceNanoTon || !item.name || !Number.isSafeInteger(item.external_collection_number)) return null;
+    if (!priceNanoTon || typeof item.name !== 'string' || !item.name.trim() ||
+        !Number.isSafeInteger(item.external_collection_number) || item.external_collection_number < 1) return null;
     return {
       id: 'portals:' + item.id,
       sourceId: item.id,
@@ -57,6 +64,8 @@ export function createPortals({ token, fetcher = fetch, now = Date.now }) {
       priceTon: item.price,
       priceNanoTon,
       imageUrl: typeof item.photo_url === 'string' && item.photo_url.startsWith('https://') ? item.photo_url : null,
+      telegramUrl: typeof item.tg_id === 'string' && /^[a-z0-9]+-[1-9][0-9]*$/i.test(item.tg_id)
+        ? `https://t.me/nft/${item.tg_id}` : null,
       saleEndsAt: null
     };
   }
@@ -68,17 +77,21 @@ export function createPortals({ token, fetcher = fetch, now = Date.now }) {
   }
   let catalog;
   let catalogUntil = 0;
+  let observedAt;
   let loadingCatalog;
   return {
     list() {
       if (catalog && now() < catalogUntil) return catalog;
       loadingCatalog ??= search({ limit: '60', sort_by: 'price asc' }).then(items => {
         catalog = items;
-        catalogUntil = now() + 30_000;
+        const time = now();
+        catalogUntil = time + 30_000;
+        observedAt = new Date(time).toISOString();
         return items;
       }).finally(() => { loadingCatalog = undefined; });
       return loadingCatalog;
     },
+    catalogObservedAt: () => observedAt,
     async canReceive(id) {
       return (await request('/users/' + id)).exists === true;
     },

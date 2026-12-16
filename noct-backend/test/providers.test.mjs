@@ -39,8 +39,11 @@ test('Portals preserves expected price and binds status to the requested gift', 
     fetcher: async (url, options) => {
       calls.push({ url, ...options });
       if (url.includes('/search?')) return Response.json({ results: [
-        { id, status: 'listed', price: '8.125', name: 'Ramen', external_collection_number: 1 },
-        { id, status: 'listed', price: '9', name: 'Ramen', external_collection_number: 2, ton_address: 'onchain' }
+        { id, status: 'listed', price: '8.125', name: 'Ramen', external_collection_number: 1, tg_id: 'InstantRamen-1' },
+        { id, status: 'listed', price: '9', name: 'Ramen', external_collection_number: 2, ton_address: 'onchain' },
+        { id, status: 'listed', price: '9', name: 'Ramen', external_collection_number: 3, import_source: 'onchain' },
+        { id, status: 'unlisted', price: '8.125', name: 'Ramen', external_collection_number: 4 },
+        { id, status: 'listed', price: '8.125', name: 'Ramen', external_collection_number: 5, unlocks_at: '2099-01-01T00:00:00Z' }
       ] });
       if (url.endsWith('/nfts')) return Response.json({ purchase_results: [{ id, status: 'success' }] });
       if (url.endsWith('/withdraw')) return Response.json({ withdrawals_ids: [42] });
@@ -53,6 +56,10 @@ test('Portals preserves expected price and binds status to the requested gift', 
   const [item, extra] = await marketplace.list();
   assert.equal(extra, undefined);
   assert.equal(item.priceNanoTon, '8125000000');
+  assert.equal(item.telegramUrl, 'https://t.me/nft/InstantRamen-1');
+  const search = new URL(calls[0].url);
+  assert.equal(search.searchParams.get('mint_status'), 'not_minted');
+  assert.equal(search.searchParams.get('status'), 'listed');
   assert.equal(await marketplace.buy(id, item.priceTon), true);
   const withdrawalId = await marketplace.send(id, 12345);
   assert.equal(withdrawalId, 42);

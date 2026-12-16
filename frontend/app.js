@@ -300,13 +300,14 @@ async function closeModal() {
 
 function openGift(gift) {
   if (gift.checkout) return openCheckout(gift);
-  const marketUrl = safeHttps(gift.marketUrl) || `https://t.me/nft/${gift.slug}`;
+  const marketUrl = safeHttps(gift.marketUrl) || safeHttps(gift.telegramUrl) ||
+    (gift.sourceId ? '' : `https://t.me/nft/${gift.slug}`);
   openModal(`${picture(gift, 'modal-picture')}
     <h2 id="modal-title">${escapeHtml(gift.name)} #${gift.serial}</h2>
     <p>${Number.isSafeInteger(gift.amountRubKopecks) ? `Ориентир ${money(gift.amountRubKopecks)}` : 'Подарок из коллекции Telegram.'}</p>
-    <div class="modal-links">
+    ${marketUrl ? `<div class="modal-links">
       <a class="button secondary" href="${escapeHtml(marketUrl)}" rel="noreferrer" target="_blank">Открыть подарок</a>
-    </div>`);
+    </div>` : ''}`);
 }
 
 grid.addEventListener('click', event => {
@@ -439,14 +440,15 @@ async function loadCatalog() {
       if (error.status !== 404) throw error;
       response = await api('/listings');
     }
-    const checkout = Boolean(response.mode);
+    const checkout = ['demo', 'live'].includes(response.mode);
     shopGifts = response.items.map(item => ({
-      ...item, checkout, slug: checkout ? item.sourceId : item.slug,
+      ...item, checkout, slug: item.sourceId ?? item.slug,
       amountRubKopecks: item.amountRubKopecks ?? item.estimatedPriceRubKopecks
     })).filter(item => /^[a-z0-9-]+$/.test(item.slug) && Number.isSafeInteger(item.serial) && typeof item.name === 'string');
     note.textContent = !shopGifts.length ? 'Пока нет доступных подарков.' :
       response.mode === 'demo' ? 'Деморежим. Покупки и доставка тестовые.' :
-        checkout ? '' : 'Лоты Fragment. Рублёвые цены справочные.';
+        response.mode === 'catalog' ? 'Лоты Portals. Оформление заказа пока недоступно.' :
+          checkout ? '' : 'Лоты Fragment. Рублёвые цены справочные.';
   } catch (error) {
     note.textContent = location.protocol === 'file:' ? 'Для оформления открой витрину через запущенный сервер NOCT.' :
       messages[error.code] ?? 'Каталог временно недоступен.';

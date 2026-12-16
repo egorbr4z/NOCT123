@@ -152,10 +152,8 @@ export function createApi({
         '/api/v1/orders': 'POST',
         '/api/v1/rates/ton-rub': 'GET',
         '/api/v1/username-requests': 'POST',
-        ...(commerce && {
-          '/api/v1/checkout/listings': 'GET',
-          '/api/v1/admin/reviews': 'GET'
-        }),
+        ...(marketplace && { '/api/v1/checkout/listings': 'GET' }),
+        ...(commerce && { '/api/v1/admin/reviews': 'GET' }),
         ...(commerce && gateway.mode === 'anore' && { '/api/v1/webhooks/anore': 'POST' }),
         ...(demo && { '/api/v1/demo/confirm': 'POST' }),
         '/api/v1/admin/username-requests': 'GET'
@@ -230,7 +228,8 @@ export function createApi({
         if (!items) throw new HttpError(503, 'marketplace_unavailable');
         if (!rate || rate.stale) throw new HttpError(503, 'rate_unavailable');
         return json(response, 200, {
-          source: 'Portals', mode: demo ? 'demo' : 'live', rate, observedAt: new Date(now()).toISOString(),
+          source: 'Portals', mode: demo ? 'demo' : commerce ? 'live' : 'catalog',
+          rate, observedAt: marketplace.catalogObservedAt?.() ?? new Date(now()).toISOString(),
           items: items.map(item => ({ ...item, amountRubKopecks: priceRub(item.priceNanoTon, rate.rate) }))
         });
       }
@@ -302,9 +301,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   const { ANORE_SHOP_ID: shopIdText, ANORE_API_KEY: apiKey, ANORE_WEBHOOK_SECRET: webhookSecret,
     ANORE_REQUEST_SECRET: requestSecret, ANORE_RETURN_URL: returnUrl, ANORE_CALLBACK_URL: callbackUrl,
     PORTALS_API_KEY: token, NOCT_ADMIN_TOKEN: adminToken, NOCT_FRONTEND_ORIGIN: frontendOrigin } = process.env;
-  const live = [shopIdText, apiKey, webhookSecret, returnUrl, callbackUrl, token].some(Boolean);
+  const live = [shopIdText, apiKey, webhookSecret, returnUrl, callbackUrl, requestSecret].some(Boolean);
+  const catalogOnly = Boolean(token && !live);
   const shopId = Number(shopIdText);
-  if (Number(demo) + Number(simulatePayments) + Number(live) > 1) throw new Error('Choose one checkout mode');
+  if ([demo, simulatePayments, live, catalogOnly].filter(Boolean).length > 1) throw new Error('Choose one checkout mode');
   if (live && (!Number.isSafeInteger(shopId) || shopId < 1 || !apiKey || !webhookSecret ||
       !returnUrl?.startsWith('https://') || !callbackUrl?.startsWith('https://') ||
       !token || !adminToken || adminToken.length < 24)) {
@@ -318,7 +318,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     live ? {
       gateway: createAnore({ apiKey, shopId, webhookSecret, requestSecret, returnUrl, callbackUrl }),
       marketplace: createPortals({ token })
-    } : {};
+    } : catalogOnly ? { marketplace: createPortals({ token }) } : {};
   const database = process.env.DATABASE_PATH ?? (demo ? resolve('data/noct-demo.sqlite') :
     simulatePayments ? resolve('data/noct-simulation.sqlite') : live ? resolve('data/noct-anore.sqlite') : undefined);
   const server = createApi({
