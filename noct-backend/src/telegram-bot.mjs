@@ -1,7 +1,7 @@
 import { resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
-import { publicOrigin } from './telegram-login.mjs';
+import { botLoginCodePattern, publicOrigin } from './telegram-login.mjs';
 
 const formerWebhookPath = '/api/v1/webhooks/telegram-bot';
 const commands = [
@@ -16,18 +16,36 @@ export function telegramBotConfig(env = process.env) {
   if (!/^[1-9][0-9]{0,19}:[A-Za-z0-9_-]{30,}$/.test(token)) {
     throw new Error('Set TELEGRAM_BOT_TOKEN from BotFather');
   }
-  const clientId = env.TELEGRAM_LOGIN_CLIENT_ID;
-  if (clientId && token.split(':', 1)[0] !== clientId) {
-    throw new Error('The Bot API token and Telegram Login client ID must belong to the same bot');
-  }
   return { origin: publicOrigin(env.NOCT_PUBLIC_ORIGIN), token };
 }
 
-function commandReply(origin, update) {
+function commandReply(origin, update, accounts) {
   const message = update?.message;
   if (message?.chat?.type !== 'private' || !Number.isSafeInteger(message.chat.id) || message.chat.id <= 0 ||
-      message.from?.is_bot || typeof message.text !== 'string') return null;
-  const command = /^\/(start|account|help)(?:@[A-Za-z0-9_]+)?(?:\s|$)/.exec(message.text)?.[1];
+      message.from?.id !== message.chat.id || message.from.is_bot || typeof message.text !== 'string') return null;
+  const textInput = message.text.trim();
+  const telegramId = String(message.from.id);
+  const link = /^\/start(?:@[A-Za-z0-9_]+)?\s+login_([A-Za-z0-9_-]{43})$/.exec(textInput)?.[1];
+  if (link && accounts) {
+    const user = message.from;
+    const name = [user.first_name, user.last_name].filter(value => typeof value === 'string').join(' ').trim().slice(0, 120);
+    const username = typeof user.username === 'string' && /^[A-Za-z0-9_]{3,32}$/.test(user.username) ? user.username : null;
+    const attached = accounts.bind(link, { telegramId, name, username });
+    return { chat_id: message.chat.id, text: attached
+      ? 'Отправь код, который видишь на странице входа NOCT. Вводи код только со страницы, которую открыл сам.'
+      : 'Ссылка входа истекла или уже использована. Открой личный кабинет NOCT и начни вход заново.' };
+  }
+  const code = textInput.replace(/^\/login(?:@[A-Za-z0-9_]+)?\s+/i, '');
+  if (accounts && botLoginCodePattern.test(code)) {
+    const status = accounts.approve(telegramId, code);
+    const text = {
+      approved: 'Вход подтверждён. Вернись на открытую страницу NOCT.',
+      mismatch: 'Код не подошёл. Сверь его с кодом на странице NOCT.',
+      expired: 'Запрос входа уже закрыт или истёк. Если ты ещё не вошёл, начни вход заново на сайте NOCT.'
+    }[status];
+    return { chat_id: message.chat.id, text };
+  }
+  const command = /^\/(start|account|help)(?:@[A-Za-z0-9_]+)?(?:\s|$)/.exec(textInput)?.[1];
   if (!command) return null;
   const catalog = { text: 'Открыть каталог', url: origin + '/#gifts' };
   const account = { text: 'Личный кабинет', url: origin + '/?account=open' };
@@ -79,15 +97,17 @@ async function preparePolling(call, origin) {
   await call('deleteWebhook', { drop_pending_updates: false });
 }
 
-export function createTelegramBot({ origin, token }, fetcher = fetch) {
+export function createTelegramBot({ origin, token }, { fetcher = fetch, accounts } = {}) {
   const stop = new AbortController();
   const { signal } = stop;
   const call = botApi(token, fetcher, signal);
   let task;
+  let usernameRequest;
 
   async function poll() {
     let ready = false;
     let offset;
+    let unsent;
     while (!signal.aborted) {
       try {
         if (!ready) {
@@ -100,12 +120,14 @@ export function createTelegramBot({ origin, token }, fetcher = fetch) {
         for (const update of updates) {
           if (signal.aborted) return;
           if (!Number.isSafeInteger(update?.update_id) || update.update_id < (offset ?? 0)) continue;
-          const reply = commandReply(origin, update);
+          const reply = unsent?.id === update.update_id ? unsent.reply : commandReply(origin, update, accounts);
           if (reply) {
+            unsent = { id: update.update_id, reply };
             try { await call('sendMessage', reply); }
             catch (error) {
               if (error.code !== 400 && error.code !== 403) throw error;
             }
+            unsent = undefined;
           }
           offset = update.update_id + 1;
         }
@@ -120,6 +142,18 @@ export function createTelegramBot({ origin, token }, fetcher = fetch) {
   }
 
   return {
+    username() {
+      usernameRequest ??= call('getMe').then(bot => {
+        if (!bot?.is_bot || !/^[A-Za-z0-9_]{5,32}$/.test(bot.username ?? '')) {
+          throw new Error('Telegram did not return a bot username');
+        }
+        return bot.username;
+      }).catch(error => {
+        usernameRequest = undefined;
+        throw error;
+      });
+      return usernameRequest;
+    },
     start() { task ??= poll(); },
     async stop() { stop.abort(); await task; }
   };

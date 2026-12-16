@@ -250,6 +250,9 @@ dialog:has(.gift-detail) { width: min(840px, calc(100% - 32px)); }
 .account-profile div { min-width: 0; overflow-wrap: anywhere; }
 .account-profile strong, .account-profile small { display: block; }
 .account-profile small { color: var(--muted); margin-top: 4px; }
+.account-login-code { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 16px 0; }
+.account-login-code output { color: var(--ink); background: var(--panel-raised); border: 1px solid var(--line); border-radius: 8px; padding: 9px 12px; font: 600 1.15rem/1.35 ui-monospace, monospace; letter-spacing: .12em; user-select: all; }
+#account-login-status { margin-top: 12px; }
 .toast { position: fixed; z-index: 20; right: 20px; bottom: 20px; padding: 11px 14px; border: 1px solid #4d6793; border-radius: 8px; color: #e8f0ff; background: #1a2841; opacity: 0; transform: translateY(9px); pointer-events: none; transition: opacity .22s ease, transform .22s ease; }
 .toast.show { opacity: 1; transform: none; }
 [data-scroll] { opacity: var(--scroll-opacity, 1); translate: 0 var(--scroll-offset, 0px); }

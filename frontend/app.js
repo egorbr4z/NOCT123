@@ -511,7 +511,8 @@ async function openAccount(message = '') {
   }
   if (!state.account) {
     return openModal(`<h2 id="modal-title">Личный кабинет</h2>${notice}
-      <a class="button primary" href="/api/v1/auth/telegram">${symbol('telegram')} Войти через Telegram</a>`);
+      <button class="button primary" id="account-connect" type="button">${symbol('telegram')} Войти через Telegram</button>
+      <p class="form-feedback" id="account-feedback" role="status"></p>`);
   }
   const { name, username, telegramId } = state.account;
   const profileName = name || (username ? '@' + username : 'Аккаунт Telegram');
@@ -525,8 +526,62 @@ async function openAccount(message = '') {
     <p class="form-feedback" id="account-feedback" role="status"></p>`);
 }
 
+let loginPoll;
+async function beginAccountLogin(button) {
+  button.disabled = true;
+  try {
+    const login = await api('/auth/telegram', {});
+    if (!button.isConnected || !modal.open) return;
+    await openModal(`<h2 id="modal-title">Подтверди вход</h2>
+      <p>Открой бота NOCT, нажми «Старт» и отправь ему этот код. Затем вернись в эту вкладку.</p>
+      <div class="account-login-code">
+        <output id="account-login-code">${escapeHtml(login.code)}</output>
+        <button class="button secondary small" id="account-copy-code" type="button">Копировать</button>
+      </div>
+      <a class="button primary" href="${escapeHtml(login.url)}" target="_blank" rel="noopener noreferrer">
+        ${symbol('telegram')} Открыть бота
+      </a>
+      <p id="account-login-status" role="status">Код действует 5 минут.</p>`);
+    const status = $('#account-login-status');
+    if (!status || !modal.open) return;
+    clearTimeout(loginPoll);
+    async function check() {
+      if (!status.isConnected || !modal.open) return;
+      try {
+        const result = await api('/auth/telegram/complete', {});
+        if (!status.isConnected || !modal.open) return;
+        if (result.status === 'signed_in') return openAccount();
+        if (result.status === 'expired') return openAccount('Запрос входа истёк. Начни вход заново.');
+      } catch {
+        if (!status.isConnected) return;
+        status.textContent = 'Связь с магазином прервалась. Проверяем вход ещё раз.';
+      }
+      loginPoll = setTimeout(check, 2000);
+    }
+    loginPoll = setTimeout(check, 1500);
+  } catch {
+    if (button.isConnected) {
+      button.disabled = false;
+      $('#account-feedback').textContent = 'Связь с ботом временно недоступна. Попробуй ещё раз.';
+    }
+  }
+}
+
+modal.addEventListener('close', () => clearTimeout(loginPoll));
 accountToggle.addEventListener('click', () => openAccount());
 modalContent.addEventListener('click', async event => {
+  const connect = event.target.closest('#account-connect');
+  if (connect) return beginAccountLogin(connect);
+  const copy = event.target.closest('#account-copy-code');
+  if (copy) {
+    try {
+      await navigator.clipboard.writeText($('#account-login-code').textContent);
+      if (copy.isConnected) copy.textContent = 'Скопировано';
+    } catch {
+      if (copy.isConnected) $('#account-login-status').textContent = 'Скопируй или набери код вручную.';
+    }
+    return;
+  }
   const button = event.target.closest('#account-logout');
   if (!button) return;
   button.disabled = true;
@@ -544,10 +599,10 @@ modalContent.addEventListener('click', async event => {
 async function initializeAccount() {
   const url = new URL(location.href);
   const action = url.searchParams.get('account');
-  if (['open', 'connected', 'login-error'].includes(action)) {
+  if (action === 'open') {
     url.searchParams.delete('account');
     history.replaceState(null, '', url.pathname + url.search + url.hash);
-    await openAccount(action === 'login-error' ? 'Не удалось войти. Попробуй ещё раз.' : '');
+    await openAccount();
     return;
   }
   await readAccount().catch(() => {});
