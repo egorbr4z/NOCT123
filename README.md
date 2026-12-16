@@ -4,6 +4,16 @@
 
 ## Локальный запуск
 
+На Linux в Bash из корня репозитория:
+
+```bash
+cd noct-backend
+npm ci
+NOCT_CHECKOUT_DEMO=1 npm start
+```
+
+На Windows в PowerShell из корня репозитория:
+
 ```powershell
 cd noct-backend
 npm ci

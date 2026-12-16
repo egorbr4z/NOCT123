@@ -53,6 +53,14 @@ $created = Invoke-RestMethod 'http://127.0.0.1:3000/api/v1/orders' -Method Post 
 
 ## Сквозной режим для фронтенда
 
+В Bash из папки `noct-backend`:
+
+```bash
+NOCT_CHECKOUT_DEMO=1 npm start
+```
+
+В PowerShell из той же папки:
+
 ```powershell
 $env:NOCT_CHECKOUT_DEMO = '1'
 npm start
@@ -102,6 +110,14 @@ npm start
 - [Portals. Вывод в Telegram](https://docs.portals.tg/developers/api/post-nfts-withdraw)
 
 ## Отдельная симуляция оплаты для Fragment
+
+В Bash из папки `noct-backend`:
+
+```bash
+NOCT_TEST_PAYMENTS=1 npm start
+```
+
+В PowerShell из той же папки:
 
 ```powershell
 $env:NOCT_TEST_PAYMENTS = '1'
