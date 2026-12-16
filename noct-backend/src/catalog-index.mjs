@@ -41,7 +41,7 @@ export function createCatalogIndex(db, upstream, { now = Date.now, pageIntervalM
       collection TEXT NOT NULL,
       scan TEXT NOT NULL,
       payload TEXT NOT NULL,
-      ton_only INTEGER NOT NULL
+      available_in_ton INTEGER NOT NULL
     ) STRICT;
     CREATE INDEX IF NOT EXISTS telegram_catalog_name ON telegram_catalog_items(name_key, sequence);
     CREATE INDEX IF NOT EXISTS telegram_catalog_serial ON telegram_catalog_items(serial, sequence);
@@ -61,19 +61,25 @@ export function createCatalogIndex(db, upstream, { now = Date.now, pageIntervalM
   }
 
   transact(() => {
-    if (db.prepare("SELECT 1 FROM pragma_table_info('telegram_catalog_items') WHERE name = 'ton_only'").get()) return;
-    db.exec(`
-      ALTER TABLE telegram_catalog_items ADD COLUMN ton_only INTEGER NOT NULL DEFAULT 0;
-      DELETE FROM telegram_catalog_state WHERE slot = 1;
-    `);
+    const columns = db.prepare("SELECT name FROM pragma_table_info('telegram_catalog_items')").all();
+    if (columns.some(column => column.name === 'available_in_ton')) return;
+    if (columns.some(column => column.name === 'ton_only')) {
+      db.exec(`
+        ALTER TABLE telegram_catalog_items RENAME COLUMN ton_only TO available_in_ton;
+        UPDATE telegram_catalog_state SET complete = 0 WHERE slot = 1;
+      `);
+    } else {
+      // The original index admitted any listing with a positive TON resale price.
+      db.exec('ALTER TABLE telegram_catalog_items ADD COLUMN available_in_ton INTEGER NOT NULL DEFAULT 1');
+    }
   });
 
   const upsert = db.prepare(`INSERT INTO telegram_catalog_items
-    (id, slug, name_key, serial, collection, scan, payload, ton_only) VALUES (?, ?, ?, ?, ?, ?, ?, 1)
+    (id, slug, name_key, serial, collection, scan, payload, available_in_ton) VALUES (?, ?, ?, ?, ?, ?, ?, 1)
     ON CONFLICT(id) DO UPDATE SET slug=excluded.slug, name_key=excluded.name_key, serial=excluded.serial,
-      collection=excluded.collection, scan=excluded.scan, payload=excluded.payload, ton_only=excluded.ton_only`);
+      collection=excluded.collection, scan=excluded.scan, payload=excluded.payload, available_in_ton=excluded.available_in_ton`);
   const removeMissing = db.prepare('DELETE FROM telegram_catalog_items WHERE collection = ? AND scan <> ?');
-  const hideItem = db.prepare('UPDATE telegram_catalog_items SET ton_only = 0 WHERE id = ? AND ton_only = 1');
+  const hideItem = db.prepare('UPDATE telegram_catalog_items SET available_in_ton = 0 WHERE id = ? AND available_in_ton = 1');
   const removeCollections = db.prepare(`DELETE FROM telegram_catalog_items WHERE collection <> ''
     AND collection NOT IN (SELECT value FROM json_each(?))`);
   const state = db.prepare('SELECT observed_at, complete FROM telegram_catalog_state WHERE slot = 1');
@@ -154,7 +160,7 @@ export function createCatalogIndex(db, upstream, { now = Date.now, pageIntervalM
     },
     read({ sort, cursor, query, slugs }) {
       const column = sortColumns.get(sort);
-      const clauses = ['ton_only = 1'];
+      const clauses = ['available_in_ton = 1'];
       const args = [];
       if (cursor) {
         if (sort === 'featured') {

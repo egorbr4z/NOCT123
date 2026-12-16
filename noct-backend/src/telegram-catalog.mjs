@@ -71,7 +71,7 @@ function ownersFor(page) {
 }
 
 function listing(gift, owners) {
-  if (gift._ !== 'starGiftUnique' || gift.burned || gift.resaleTonOnly !== true ||
+  if (gift._ !== 'starGiftUnique' || gift.burned ||
       typeof gift.slug !== 'string' || !/^[a-z0-9]+-[1-9][0-9]*$/i.test(gift.slug) ||
       typeof gift.title !== 'string' || !gift.title.trim() ||
       !Number.isSafeInteger(gift.num) || gift.num < 1) return null;
