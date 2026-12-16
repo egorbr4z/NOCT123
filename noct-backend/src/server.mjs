@@ -15,6 +15,7 @@ import { createPortals, uuid } from './providers.mjs';
 import { createAnore } from './anore.mjs';
 import { createDemo } from './demo.mjs';
 import { createTelegramMarketplace, telegramConfig } from './telegram-catalog.mjs';
+import { createCatalogSnapshot } from './catalog-snapshot.mjs';
 
 class HttpError extends Error {
   constructor(status, code) {
@@ -76,6 +77,7 @@ export function createApi({
 } = {}) {
   if (database !== ':memory:') mkdirSync(dirname(database), { recursive: true });
   const db = new DatabaseSync(database);
+  const snapshot = marketplace?.refreshCatalog && createCatalogSnapshot(db, marketplace, now);
   db.exec(`
     PRAGMA busy_timeout = 3000;
     CREATE TABLE IF NOT EXISTS username_requests (
@@ -220,18 +222,21 @@ export function createApi({
         });
       }
       if (path === '/api/v1/checkout/listings') {
-        const [items, rate] = await Promise.all([
-          Promise.resolve().then(() => marketplace.list()).catch(error => {
+        const [catalog, rate] = await Promise.all([
+          Promise.resolve().then(async () => snapshot ? snapshot.read() : {
+            items: await marketplace.list(), observedAt: marketplace.catalogObservedAt?.()
+          }).catch(error => {
             console.warn('Marketplace catalog:', error.message);
             return null;
           }), readRate()
         ]);
-        if (!items) throw new HttpError(503, 'marketplace_unavailable');
+        if (!catalog) throw new HttpError(503, 'marketplace_unavailable');
         if (!rate || rate.stale) throw new HttpError(503, 'rate_unavailable');
         return json(response, 200, {
           source: marketplace.source ?? 'Portals', mode: demo ? 'demo' : commerce ? 'live' : 'catalog',
-          rate, observedAt: marketplace.catalogObservedAt?.() ?? new Date(now()).toISOString(),
-          items: items.map(item => ({ ...item, amountRubKopecks: priceRub(item.priceNanoTon, rate.rate) }))
+          rate, observedAt: catalog.observedAt ?? new Date(now()).toISOString(),
+          ...(catalog.stale && { stale: true }),
+          items: catalog.items.map(item => ({ ...item, amountRubKopecks: priceRub(item.priceNanoTon, rate.rate) }))
         });
       }
 
@@ -255,11 +260,14 @@ export function createApi({
         const key = request.headers['idempotency-key'] ?? '';
         if (!/^[A-Za-z0-9_-]{16,128}$/.test(key)) throw new HttpError(400, 'invalid_idempotency_key');
         const [source, slug, extra] = typeof body?.listingId === 'string' ? body.listingId.split(':') : [];
-        if (source === 'telegram' && marketplace?.source === 'Telegram') throw new HttpError(503, 'checkout_unavailable');
         const validFragment = source === 'fragment' && /^[a-z0-9]{1,80}-[1-9][0-9]{0,15}$/.test(slug ?? '');
         const validPortals = source === 'portals' && uuid.test(slug ?? '');
-        if (extra !== undefined || !validFragment && !validPortals) throw new HttpError(422, 'invalid_listing_id');
-        if (validPortals && !commerce) throw new HttpError(503, 'checkout_unavailable');
+        const validTelegram = source === 'telegram' && /^[a-z0-9]{1,80}-[1-9][0-9]{0,15}$/i.test(slug ?? '');
+        if (extra !== undefined || !validFragment && !validPortals && !validTelegram) throw new HttpError(422, 'invalid_listing_id');
+        if ((validPortals || validTelegram) &&
+            (!commerce || validTelegram !== (marketplace.source === 'Telegram'))) {
+          throw new HttpError(503, 'checkout_unavailable');
+        }
         if (typeof body.expectedPriceNanoTon !== 'string' || !/^[1-9][0-9]{0,24}$/.test(body.expectedPriceNanoTon) ||
             !Number.isSafeInteger(body.expectedAmountRubKopecks) || body.expectedAmountRubKopecks < 1) {
           throw new HttpError(422, 'invalid_expected_price');
@@ -288,7 +296,9 @@ export function createApi({
       return json(response, 500, { error: 'internal_error' });
     }
   });
+  if (snapshot) server.once('listening', () => snapshot.start());
   server.on('close', () => {
+    snapshot?.stop();
     if (timer) clearInterval(timer);
     if (activeWork) activeWork.finally(() => db.close());
     else db.close();
@@ -304,28 +314,29 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   const { ANORE_SHOP_ID: shopIdText, ANORE_API_KEY: apiKey, ANORE_WEBHOOK_SECRET: webhookSecret,
     ANORE_REQUEST_SECRET: requestSecret, ANORE_RETURN_URL: returnUrl, ANORE_CALLBACK_URL: callbackUrl,
     PORTALS_API_KEY: token, NOCT_ADMIN_TOKEN: adminToken, NOCT_FRONTEND_ORIGIN: frontendOrigin } = process.env;
-  const live = [shopIdText, apiKey, webhookSecret, returnUrl, callbackUrl, requestSecret].some(Boolean);
-  const catalogOnly = Boolean(token && !live);
   const telegram = process.env.NOCT_CATALOG_SOURCE === 'telegram';
+  const telegramCheckout = process.env.NOCT_TELEGRAM_CHECKOUT === '1';
+  if (telegramCheckout && !telegram) throw new Error('Telegram checkout requires NOCT_CATALOG_SOURCE=telegram');
+  const live = telegram ? telegramCheckout : [shopIdText, apiKey, webhookSecret, returnUrl, callbackUrl, requestSecret].some(Boolean);
+  const catalogOnly = Boolean(token && !live && !telegram);
   const shopId = Number(shopIdText);
-  if ([demo, simulatePayments, live, catalogOnly && !telegram, telegram].filter(Boolean).length > 1) throw new Error('Choose one checkout mode');
+  if ([demo, simulatePayments, live || telegram || catalogOnly].filter(Boolean).length > 1) throw new Error('Choose one checkout mode');
   if (live && (!Number.isSafeInteger(shopId) || shopId < 1 || !apiKey || !webhookSecret ||
       !returnUrl?.startsWith('https://') || !callbackUrl?.startsWith('https://') ||
-      !token || !adminToken || adminToken.length < 24)) {
+      (!telegram && !token) || !adminToken || adminToken.length < 24)) {
     throw new Error('Live checkout needs provider credentials, an HTTPS return URL and a strong admin token');
   }
   const markupBps = Number(process.env.NOCT_MARKUP_BPS ?? 0);
   const deliveryFeeKopecks = Number(process.env.NOCT_DELIVERY_FEE_KOPECKS ?? 0);
   if (!Number.isSafeInteger(markupBps) || markupBps < 0 || markupBps > 100_000 ||
       !Number.isSafeInteger(deliveryFeeKopecks) || deliveryFeeKopecks < 0) throw new Error('Invalid pricing settings');
-  const providers = demo ? { ...createDemo(), readRate: async () => ({ rate: '58.000', stale: false, mode: 'demo' }) } :
-    live ? {
-      gateway: createAnore({ apiKey, shopId, webhookSecret, requestSecret, returnUrl, callbackUrl }),
-      marketplace: createPortals({ token })
-    } : telegram ? { marketplace: createTelegramMarketplace(telegramConfig()) } :
-      catalogOnly ? { marketplace: createPortals({ token }) } : {};
+  const providers = demo ? { ...createDemo(), readRate: async () => ({ rate: '58.000', stale: false, mode: 'demo' }) } : {
+    ...(live && { gateway: createAnore({ apiKey, shopId, webhookSecret, requestSecret, returnUrl, callbackUrl }) }),
+    ...(telegram ? { marketplace: createTelegramMarketplace(telegramConfig()) } :
+      (live || catalogOnly) && { marketplace: createPortals({ token }) })
+  };
   const database = process.env.DATABASE_PATH ?? (demo ? resolve('data/noct-demo.sqlite') :
-    simulatePayments ? resolve('data/noct-simulation.sqlite') : live ? resolve('data/noct-anore.sqlite') : undefined);
+    simulatePayments ? resolve('data/noct-simulation.sqlite') : live && !telegram ? resolve('data/noct-anore.sqlite') : undefined);
   const server = createApi({
     database, simulatePayments, demo, adminToken, frontendOrigin, markupBps, deliveryFeeKopecks,
     frontendFile: new URL('../../NOCT.html', import.meta.url), ...providers

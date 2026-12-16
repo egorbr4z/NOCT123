@@ -441,6 +441,8 @@ const messages = {
   invalid_telegram_contact: 'Проверь контакт в Telegram.',
   invalid_recipient: 'Укажи числовой Telegram ID получателя.',
   portals_recipient_unavailable: 'Получатель должен быть зарегистрирован в Portals.',
+  telegram_recipient_unavailable: 'Не удалось найти получателя. Проверь публичный @username в Telegram.',
+  listing_checkout_pending: 'Этот подарок сейчас оформляют. Выбери другой лот или попробуй позже.',
   listing_unavailable: 'Подарок больше недоступен. Обнови каталог и выбери другой.',
   order_expired: 'Срок цены истёк. Обнови каталог и создай новый заказ.',
   price_changed: 'Цена изменилась. Обнови каталог и подтверди новую сумму.',
@@ -487,10 +489,11 @@ async function loadCatalog() {
     }
     const checkout = ['demo', 'live'].includes(response.mode);
     shopGifts = response.items.map(item => ({
-      ...item, checkout, slug: item.sourceId ?? item.slug,
+      ...item, checkout, slug: item.sourceId ?? item.slug, source: response.source,
       amountRubKopecks: item.amountRubKopecks ?? item.estimatedPriceRubKopecks
     })).filter(item => /^[a-z0-9-]+$/.test(item.slug) && Number.isSafeInteger(item.serial) && typeof item.name === 'string');
-    note.textContent = !shopGifts.length ? 'Пока нет доступных подарков.' :
+    note.textContent = response.stale ? 'Показываем последнее обновление. Наличие и цена проверяются при заказе.' :
+      !shopGifts.length ? 'Пока нет доступных подарков.' :
       response.mode === 'demo' ? 'Деморежим. Покупки и доставка тестовые.' :
         response.mode === 'catalog' ? `Лоты ${response.source === 'Telegram' ? 'Telegram' : 'Portals'}. Оформление заказа пока недоступно.` :
           checkout ? '' : 'Лоты Fragment. Рублёвые цены справочные.';
@@ -503,6 +506,13 @@ async function loadCatalog() {
       link.href = 'http://127.0.0.1:3000/';
       link.textContent = ' Открыть локальную витрину';
       note.append(link);
+    } else {
+      const retry = document.createElement('button');
+      retry.className = 'button';
+      retry.type = 'button';
+      retry.textContent = 'Обновить';
+      retry.addEventListener('click', loadCatalog, { once: true });
+      note.append(' ', retry);
     }
   }
   $('#show-all').hidden = shopGifts.length <= 4;
@@ -513,7 +523,9 @@ let draft;
 function openCheckout(gift) {
   draft = { gift, key: crypto.randomUUID(), priceNanoTon: gift.priceNanoTon, amount: gift.amountRubKopecks };
   return openModal(giftDetail(gift, `<form id="checkout-form">
-      <label>Telegram ID получателя<input name="recipient" inputmode="numeric" pattern="[0-9]+" maxlength="16" required></label>
+      ${gift.source === 'Telegram'
+        ? '<label>Публичный @username получателя<input name="recipient" placeholder="@username" autocomplete="off" maxlength="33" required></label>'
+        : '<label>Telegram ID получателя<input name="recipient" inputmode="numeric" pattern="[0-9]+" maxlength="16" required></label>'}
       <p class="form-feedback" role="status"></p>
       <button class="button primary" type="submit">Оформить заказ</button>
     </form>`));
@@ -523,12 +535,15 @@ async function submitCheckout(form) {
   const current = draft;
   const button = form.querySelector('button');
   const feedback = form.querySelector('.form-feedback');
-  const recipient = Number(form.elements.recipient.value);
+  const telegram = current.gift.source === 'Telegram';
+  const value = form.elements.recipient.value.trim();
+  const recipient = telegram ? value.toLowerCase() : Number(value);
   if (current.recipient !== undefined && current.recipient !== recipient) current.key = crypto.randomUUID();
   current.recipient = recipient;
   button.disabled = true;
   try {
-    const order = await api('/orders', { listingId: current.gift.id, recipientTelegramId: recipient,
+    const order = await api('/orders', { listingId: current.gift.id,
+      ...(telegram ? { recipient } : { recipientTelegramId: recipient }),
       expectedPriceNanoTon: current.priceNanoTon, expectedAmountRubKopecks: current.amount }, current.key);
     rememberOrder(order.id);
     if (form.isConnected && modal.open) await showOrder(order.id);

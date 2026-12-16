@@ -16,7 +16,7 @@ export function telegramConfig(env = process.env) {
 async function newClient(config) {
   const { TelegramClient } = await import('@mtcute/node');
   return new TelegramClient({ apiId: config.apiId, apiHash: config.apiHash,
-    storage: config.sessionFile, disableUpdates: true });
+    storage: config.sessionFile, disableUpdates: true, network: { middlewares: [] } });
 }
 
 const traitFields = {
@@ -82,7 +82,7 @@ function listing(gift, owners) {
   const fraction = nanos.padStart(10, '0').slice(-9).replace(/0+$/, '');
   const slug = gift.slug.toLowerCase();
   return {
-    id: 'telegram:' + slug, sourceId: slug, name: gift.title, serial: gift.num,
+    id: 'telegram:' + gift.slug, sourceId: slug, name: gift.title, serial: gift.num,
     priceNanoTon: nanos, priceTon: fraction ? whole + '.' + fraction : whole,
     telegramUrl: 'https://t.me/nft/' + gift.slug,
     imageUrl: 'https://nft.fragment.com/gift/' + slug + '.medium.jpg',
@@ -141,30 +141,110 @@ export function createTelegramCatalog({ call, now = Date.now }) {
   };
 }
 
+const rpcOptions = () => ({ floodSleepThreshold: 0, abortSignal: AbortSignal.timeout(15000) });
+
+export function createTelegramResale(call) {
+  async function getGift(slug) {
+    try {
+      return await call({ _: 'payments.getUniqueStarGift', slug }, rpcOptions());
+    } catch (error) {
+      if (error.text === 'STARGIFT_SLUG_INVALID' || error.message === 'STARGIFT_SLUG_INVALID') return null;
+      throw error;
+    }
+  }
+
+  async function lookup(slug) {
+    const page = await getGift(slug);
+    const item = page?.gift && listing(page.gift, ownersFor(page));
+    if (item?.id !== 'telegram:' + slug) return null;
+    return { ...item, title: item.name, saleEndsAt: null, telegramSlug: page.gift.slug };
+  }
+
+  async function resolvePeer(username) {
+    let response;
+    try {
+      response = await call({ _: 'contacts.resolveUsername', username }, rpcOptions());
+    } catch (error) {
+      if (['USERNAME_NOT_OCCUPIED', 'USERNAME_INVALID'].some(code =>
+        error.text === code || error.message === code)) return null;
+      throw error;
+    }
+    if (response.peer?._ !== 'peerUser') return null;
+    const user = response.users.find(user => user.id === response.peer.userId);
+    if (!user || user._ !== 'user' || user.bot || user.deleted || user.self || user.min ||
+        !Number.isSafeInteger(user.id) || !user.accessHash) return null;
+    return { _: 'inputPeerUser', userId: user.id, accessHash: user.accessHash };
+  }
+
+  async function resolveRecipient(username) {
+    const peer = await resolvePeer(username);
+    return peer && { username, userId: peer.userId };
+  }
+
+  async function prepare(listing, recipient) {
+    const toId = await resolvePeer(recipient.username);
+    if (toId?.userId !== recipient.userId) return { error: 'telegram_recipient_unavailable' };
+    const invoice = { _: 'inputInvoiceStarGiftResale', slug: listing.telegramSlug, ton: true, toId };
+    const form = await call({ _: 'payments.getPaymentForm', invoice }, rpcOptions());
+    const prices = form.invoice?.prices;
+    const amount = prices?.[0]?.amount?.toString();
+    if (form._ !== 'payments.paymentFormStarGift' || !form.formId ||
+        form.invoice?.currency !== 'TON' || form.invoice.test || prices?.length !== 1 ||
+        !/^[1-9][0-9]*$/.test(amount ?? '')) {
+      throw new Error('Unexpected Telegram resale payment form');
+    }
+    if (amount !== listing.priceNanoTon) return { error: 'price_changed' };
+    return { invoice, formId: form.formId };
+  }
+
+  async function buyForRecipient(payment) {
+    const response = await call({ _: 'payments.sendStarsForm', ...payment }, rpcOptions());
+    if (response._ !== 'payments.paymentResult') return false;
+    const peer = payment.invoice.toId;
+    const updates = response.updates?.updates ?? [response.updates?.update];
+    if (updates.some(update => {
+      const { peerId, action } = update?.message ?? {};
+      return peerId?._ === 'peerUser' && peerId.userId === peer.userId &&
+        action?._ === 'messageActionStarGiftUnique' && !action.refunded &&
+        action.gift?.slug === payment.invoice.slug;
+    })) return true;
+    const gift = (await getGift(payment.invoice.slug))?.gift;
+    return gift?.slug === payment.invoice.slug &&
+      gift.ownerId?._ === 'peerUser' && gift.ownerId.userId === peer.userId;
+  }
+
+  return { lookup, resolveRecipient, prepare, buyForRecipient };
+}
+
 export function createTelegramMarketplace(config) {
   let client;
   let connecting;
   const loginRequired = () => { throw new Error('Run npm run telegram:login to authorize a Telegram user'); };
-  const catalog = createTelegramCatalog({
-    async call(method, options) {
-      connecting ??= (async () => {
-        await access(config.sessionFile).catch(loginRequired);
-        client = await newClient(config);
-        const user = await client.start({
-          phone: loginRequired, code: loginRequired, password: loginRequired, abortSignal: options.abortSignal
-        });
-        if (user.isBot) throw new Error('Telegram resale requires a user account');
-        return client;
-      })().catch(async error => {
-        await client?.destroy();
-        client = undefined;
-        connecting = undefined;
-        throw error;
+  async function call(method, options) {
+    connecting ??= (async () => {
+      await access(config.sessionFile).catch(loginRequired);
+      client = await newClient(config);
+      const user = await client.start({
+        phone: loginRequired, code: loginRequired, password: loginRequired, abortSignal: options.abortSignal
       });
-      return (await connecting).call(method, options);
+      if (user.isBot) throw new Error('Telegram resale requires a user account');
+      return client;
+    })().catch(async error => {
+      await client?.destroy();
+      client = undefined;
+      connecting = undefined;
+      throw error;
+    });
+    return (await connecting).call(method, options);
+  }
+  const catalog = createTelegramCatalog({ call });
+  return {
+    ...catalog, ...createTelegramResale(call), refreshCatalog: catalog.list,
+    close: async () => {
+      const connected = await connecting?.catch(() => undefined);
+      await connected?.destroy();
     }
-  });
-  return { ...catalog, close: async () => { await client?.destroy(); } };
+  };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

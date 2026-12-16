@@ -6,6 +6,8 @@ const result = (status, error) => ({ status, body: { error } });
 
 export function createCommerce(db, { gateway, marketplace, demo = false, now = Date.now }) {
   const pollMs = demo ? 1000 : 15_000;
+  const telegram = marketplace.source === 'Telegram';
+  const prefix = telegram ? 'telegram:' : 'portals:';
   db.exec(`
     CREATE TABLE IF NOT EXISTS checkout (
       order_id TEXT PRIMARY KEY REFERENCES gift_orders(id),
@@ -20,6 +22,10 @@ export function createCommerce(db, { gateway, marketplace, demo = false, now = D
       updated_at INTEGER NOT NULL
     ) STRICT;
     CREATE INDEX IF NOT EXISTS checkout_work ON checkout(state, next_at);
+    CREATE TABLE IF NOT EXISTS telegram_checkout_lots (
+      listing_id TEXT PRIMARY KEY,
+      order_id TEXT NOT NULL REFERENCES checkout(order_id)
+    ) STRICT;
     CREATE TABLE IF NOT EXISTS checkout_events (
       seq INTEGER PRIMARY KEY,
       order_id TEXT NOT NULL REFERENCES gift_orders(id),
@@ -45,6 +51,17 @@ export function createCommerce(db, { gateway, marketplace, demo = false, now = D
   const quoteRow = db.prepare('SELECT quote, request_body FROM gift_orders WHERE id = ?');
   const add = db.prepare(`INSERT INTO checkout(order_id,state,next_at,updated_at)
     VALUES(?, 'payment_starting', ?, ?) ON CONFLICT(order_id) DO NOTHING`);
+  const claimTelegramLot = db.prepare(`INSERT INTO telegram_checkout_lots VALUES (?, ?)
+    ON CONFLICT(listing_id) DO UPDATE SET order_id = excluded.order_id
+    WHERE NOT EXISTS (
+      SELECT 1 FROM checkout JOIN gift_orders ON gift_orders.id = checkout.order_id
+      WHERE checkout.order_id = telegram_checkout_lots.order_id AND (
+        state IN ('queued', 'purchasing') OR
+        (state IN ('payment_starting', 'payment_pending') AND json_extract(quote, '$.expiresAt') > ?) OR
+        (state = 'needs_review' AND reason IN ('purchase_result_unknown', 'purchasing_interrupted'))
+      )
+    )`);
+  const readTelegramClaim = db.prepare('SELECT order_id FROM telegram_checkout_lots WHERE listing_id = ?');
   const update = db.prepare(`UPDATE checkout SET state = ?,
     provider_id = coalesce(?,provider_id), payment_url = coalesce(?,payment_url),
     withdrawal_id = coalesce(?,withdrawal_id), refund_id = coalesce(?,refund_id),
@@ -113,26 +130,47 @@ export function createCommerce(db, { gateway, marketplace, demo = false, now = D
     }
   }
 
+  function addCheckout(id, quote) {
+    const time = now();
+    if (!telegram) return add.run(id, time, time).changes;
+    db.exec('BEGIN IMMEDIATE');
+    let commit = false;
+    try {
+      const inserted = add.run(id, time, time).changes;
+      if (inserted && !claimTelegramLot.run(quote.listingId, id, new Date(time).toISOString()).changes) return -1;
+      commit = true;
+      return inserted;
+    } finally {
+      db.exec(commit ? 'COMMIT' : 'ROLLBACK');
+    }
+  }
+
   async function start(id) {
     const stored = quoteRow.get(id);
     if (!stored) return result(404, 'order_not_found');
     const quote = JSON.parse(stored.quote);
-    if (!quote.listingId.startsWith('portals:')) return result(409, 'listing_checkout_unavailable');
+    if (!quote.listingId.startsWith(prefix)) return result(409, 'listing_checkout_unavailable');
     let row = get.get(id);
     if (row && row.state !== 'payment_starting') return { status: 200, body: view(row) };
     if (now() >= Date.parse(quote.expiresAt)) return result(409, 'order_expired');
     try {
       if (!row) {
+        const request = JSON.parse(stored.request_body);
         const [listing, canReceive] = await Promise.all([
-          marketplace.lookup(quote.listingId.slice('portals:'.length)),
-          marketplace.canReceive(JSON.parse(stored.request_body).recipient)
+          marketplace.lookup(quote.listingId.slice(prefix.length)),
+          telegram ? Boolean(request.telegramRecipient) : marketplace.canReceive(request.recipient)
         ]);
-        if (!canReceive) return result(409, 'portals_recipient_unavailable');
+        if (!canReceive) return result(409, telegram ? 'telegram_recipient_unavailable' : 'portals_recipient_unavailable');
         if (!listing) return result(409, 'listing_unavailable');
         if (listing.priceNanoTon !== quote.priceNanoTon) return result(409, 'price_changed');
+        if (telegram) {
+          const form = await marketplace.prepare(listing, request.telegramRecipient);
+          if (form.error) return result(409, form.error);
+        }
         if (now() >= Date.parse(quote.expiresAt)) return result(409, 'order_expired');
       }
-      const inserted = add.run(id, now(), now()).changes;
+      const inserted = addCheckout(id, quote);
+      if (inserted < 0) return result(409, 'listing_checkout_pending');
       row = get.get(id);
       if (row.state !== 'payment_starting') return { status: 200, body: view(row) };
       if (!inserted && gateway.singleCreateAttempt) return { status: 200, body: view(row) };
@@ -167,7 +205,11 @@ export function createCommerce(db, { gateway, marketplace, demo = false, now = D
 
   async function purchase(row) {
     const quote = JSON.parse(row.quote);
-    const id = quote.listingId.slice('portals:'.length);
+    if (!quote.listingId.startsWith(prefix)) return review(row, 'marketplace_configuration_changed');
+    if (telegram && readTelegramClaim.get(quote.listingId)?.order_id !== row.order_id) {
+      return review(row, 'listing_checkout_reassigned', true);
+    }
+    const id = quote.listingId.slice(prefix.length);
     let current;
     try {
       current = await marketplace.lookup(id);
@@ -177,10 +219,22 @@ export function createCommerce(db, { gateway, marketplace, demo = false, now = D
     }
     if (!current) return review(row, 'listing_unavailable', true);
     if (current.priceNanoTon !== quote.priceNanoTon) return review(row, 'listing_price_changed', true);
+    let telegramForm;
+    if (telegram) {
+      try {
+        telegramForm = await marketplace.prepare(current, JSON.parse(row.request_body).telegramRecipient);
+      } catch {
+        return review(row, 'telegram_form_unavailable', true);
+      }
+      if (telegramForm.error) return review(row, telegramForm.error, true);
+    }
     if (!transition(row, 'purchasing', { delay: leaseMs })) return;
     const claimed = { ...row, state: 'purchasing' };
     try {
-      if (await marketplace.buy(id, current.priceTon)) transition(claimed, 'purchased');
+      if (telegram) {
+        if (await marketplace.buyForRecipient(telegramForm)) transition(claimed, 'delivered');
+        else review(claimed, 'purchase_result_unknown');
+      } else if (await marketplace.buy(id, current.priceTon)) transition(claimed, 'purchased');
       else review(claimed, 'purchase_rejected', true);
     } catch {
       review(claimed, 'purchase_result_unknown');
@@ -233,6 +287,11 @@ export function createCommerce(db, { gateway, marketplace, demo = false, now = D
         try {
           if (row.state === 'payment_pending') acceptPayment(row, await gateway.get(row.provider_id));
           if (row.state === 'queued') await purchase(row);
+          if (['purchased', 'delivering'].includes(row.state) &&
+              (telegram || !JSON.parse(row.quote).listingId.startsWith(prefix))) {
+            review(row, 'marketplace_configuration_changed');
+            continue;
+          }
           if (row.state === 'purchased') await send(row);
           if (row.state === 'delivering') {
             const quote = JSON.parse(row.quote);

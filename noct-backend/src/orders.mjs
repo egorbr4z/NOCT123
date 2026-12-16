@@ -19,17 +19,21 @@ export function createOrders(db, { readListing, marketplace, readRate, now = Dat
   `);
 
   function existing(row, requestBody) {
-    if (row.request_body !== requestBody) return { status: 409, body: { error: 'idempotency_conflict' } };
+    const stored = JSON.parse(row.request_body);
+    delete stored.telegramRecipient;
+    if (JSON.stringify(stored) !== requestBody) return { status: 409, body: { error: 'idempotency_conflict' } };
     return { status: 200, body: lookupOrder(row.id) };
   }
 
   return async function place({ key, source = 'fragment', slug, recipient, expectedPriceNanoTon, expectedAmountRubKopecks }) {
-    const requestBody = JSON.stringify({ slug, recipient, expectedPriceNanoTon, expectedAmountRubKopecks });
+    const telegram = source === 'telegram';
+    const request = { slug, recipient, expectedPriceNanoTon, expectedAmountRubKopecks, ...(telegram && { source }) };
+    const requestBody = JSON.stringify(request);
     const prior = get.get(key);
     if (prior) return existing(prior, requestBody);
 
     const [listingResult, rate] = await Promise.all([
-      Promise.resolve().then(() => source === 'portals' ? marketplace.lookup(slug) : readListing(slug)).then(listing => ({ listing })).catch(error => {
+      Promise.resolve().then(() => source === 'fragment' ? readListing(slug) : marketplace.lookup(slug)).then(listing => ({ listing })).catch(error => {
         console.warn('Gift unavailable:', error.message);
         return { unavailable: true };
       }),
@@ -45,13 +49,23 @@ export function createOrders(db, { readListing, marketplace, readRate, now = Dat
     }
     if (!rate || rate.stale) return { status: 503, body: { error: 'rate_unavailable' } };
 
-    const amountRubKopecks = source === 'portals'
+    const amountRubKopecks = source !== 'fragment'
       ? priceRub(listing.priceNanoTon, rate.rate) : convertToKopecks(listing.priceNanoTon, rate.rate);
     if (amountRubKopecks < 1) return { status: 409, body: { error: 'invalid_listing_amount' } };
     if (expectedPriceNanoTon !== listing.priceNanoTon || expectedAmountRubKopecks !== amountRubKopecks) {
       return { status: 409, body: {
         error: 'price_changed', priceNanoTon: listing.priceNanoTon, amountRubKopecks, rate
       } };
+    }
+
+    let telegramRecipient;
+    if (telegram) {
+      try {
+        telegramRecipient = await marketplace.resolveRecipient(recipient);
+      } catch {
+        return { status: 503, body: { error: 'marketplace_unavailable' } };
+      }
+      if (!telegramRecipient) return { status: 409, body: { error: 'telegram_recipient_unavailable' } };
     }
 
     const quote = {
@@ -65,7 +79,7 @@ export function createOrders(db, { readListing, marketplace, readRate, now = Dat
       createdAt: new Date(checkedAt).toISOString(),
       expiresAt: new Date(Math.min(checkedAt + holdMs, listing.saleEndsAt ?? Infinity)).toISOString()
     };
-    const saved = insert.run(quote.id, key, requestBody, JSON.stringify(quote));
+    const saved = insert.run(quote.id, key, JSON.stringify({ ...request, telegramRecipient }), JSON.stringify(quote));
     if (!saved.changes) return existing(get.get(key), requestBody);
     return { status: 201, body: lookupOrder(quote.id) };
   };

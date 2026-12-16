@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { createApi } from '../src/server.mjs';
-import { createTelegramCatalog } from '../src/telegram-catalog.mjs';
+import { createTelegramCatalog, createTelegramResale } from '../src/telegram-catalog.mjs';
+import { createCatalogSnapshot } from '../src/catalog-snapshot.mjs';
 
 const collection = { _: 'starGift', id: 11n, availabilityResale: 5n };
 const gift = {
@@ -94,4 +99,72 @@ test('Telegram listings appear with ruble prices but checkout is disabled', asyn
   });
   assert.equal(order.status, 503);
   assert.equal((await order.json()).error, 'checkout_unavailable');
+});
+
+test('Telegram snapshot persists and serves stale data without calling Telegram', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'noct-catalog-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'catalog.sqlite');
+  const firstDb = new DatabaseSync(path);
+  const items = [{ id: 'telegram:InstantRamen-42' }];
+  const initialTime = 5000;
+  const snapshot = createCatalogSnapshot(firstDb, {
+    refreshCatalog: async () => items,
+    catalogObservedAt: () => new Date(initialTime).toISOString()
+  }, () => initialTime);
+  assert.equal(snapshot.read(), null);
+  snapshot.start();
+  await Promise.resolve();
+  snapshot.stop();
+  assert.deepEqual(snapshot.read().items, items);
+  firstDb.close();
+
+  const restoredDb = new DatabaseSync(path);
+  try {
+    const restored = createCatalogSnapshot(restoredDb, {}, () => initialTime + 125_000);
+    assert.deepEqual(restored.read(), { items, observedAt: new Date(initialTime).toISOString(), stale: true });
+  } finally {
+    restoredDb.close();
+  }
+});
+
+test('Telegram resale validates the payment form, receiver and delivery', async () => {
+  let userId = 52;
+  let price = 8_125_000_000n;
+  let currency = 'TON';
+  let sends = 0;
+  const resale = createTelegramResale(async method => {
+    switch (method._) {
+      case 'contacts.resolveUsername':
+        return { peer: { _: 'peerUser', userId }, users: [{ _: 'user', id: userId, accessHash: 345n }] };
+      case 'payments.getUniqueStarGift':
+        assert.equal(method.slug, gift.slug);
+        return { gift };
+      case 'payments.getPaymentForm':
+        assert.deepEqual(method.invoice, { _: 'inputInvoiceStarGiftResale', slug: gift.slug, ton: true,
+          toId: { _: 'inputPeerUser', userId: 52, accessHash: 345n } });
+        return { _: 'payments.paymentFormStarGift', formId: 4n, invoice: { currency, prices: [{ amount: price }] } };
+      case 'payments.sendStarsForm':
+        sends++;
+        return { _: 'payments.paymentResult', updates: { updates: [{ message: {
+          peerId: { _: 'peerUser', userId: 52 }, action: { _: 'messageActionStarGiftUnique', gift }
+        } }] } };
+      default:
+        assert.fail('Unexpected Telegram method');
+    }
+  });
+  const item = await resale.lookup(gift.slug);
+  const recipient = await resale.resolveRecipient('recipient');
+  userId++;
+  assert.deepEqual(await resale.prepare(item, recipient), { error: 'telegram_recipient_unavailable' });
+  userId--;
+  price++;
+  assert.deepEqual(await resale.prepare(item, recipient), { error: 'price_changed' });
+  price--;
+  currency = 'XTR';
+  await assert.rejects(() => resale.prepare(item, recipient), /Unexpected Telegram resale payment form/);
+  assert.equal(sends, 0);
+  currency = 'TON';
+  assert.equal(await resale.buyForRecipient(await resale.prepare(item, recipient)), true);
+  assert.equal(sends, 1);
 });
