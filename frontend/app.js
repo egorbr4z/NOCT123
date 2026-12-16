@@ -298,16 +298,61 @@ async function closeModal() {
   closingModal = false;
 }
 
-function openGift(gift) {
-  if (gift.checkout) return openCheckout(gift);
+function traitValue(trait) {
+  if (!trait?.name) return '<span class="detail-muted">Недоступно</span>';
+  const rarityLabels = { uncommon: 'Необычный', rare: 'Редкий', epic: 'Эпический', legendary: 'Легендарный' };
+  const rarity = Number.isInteger(trait.rarityPermille) ?
+    new Intl.NumberFormat('ru-RU', { style: 'percent', maximumFractionDigits: 1 }).format(trait.rarityPermille / 1000) :
+    rarityLabels[trait.rarity];
+  return `${escapeHtml(trait.name)}${rarity ? ` <span class="detail-rarity">${escapeHtml(rarity)}</span>` : ''}`;
+}
+
+function ownerValue(owner) {
+  if (!owner?.value) return '<span class="detail-muted">Недоступно</span>';
+  const full = escapeHtml(owner.value);
+  if (owner.type === 'username' && /^[a-zA-Z0-9_]{3,32}$/.test(owner.value)) {
+    return `<a href="https://t.me/${full}" target="_blank" rel="noreferrer">@${full}</a>`;
+  }
+  if (owner.type === 'address' && owner.value.length > 23) {
+    return `<code class="detail-address" title="${full}" aria-label="${full}">${escapeHtml(owner.value.slice(0, 12))}…${escapeHtml(owner.value.slice(-8))}</code>`;
+  }
+  return full;
+}
+
+function giftDetail(gift, actions = '') {
   const marketUrl = safeHttps(gift.marketUrl) || safeHttps(gift.telegramUrl) ||
     (gift.sourceId ? '' : `https://t.me/nft/${gift.slug}`);
-  openModal(`${picture(gift, 'modal-picture')}
-    <h2 id="modal-title">${escapeHtml(gift.name)} #${gift.serial}</h2>
-    <p>${Number.isSafeInteger(gift.amountRubKopecks) ? `Ориентир ${money(gift.amountRubKopecks)}` : 'Подарок из коллекции Telegram.'}</p>
-    ${marketUrl ? `<div class="modal-links">
-      <a class="button secondary" href="${escapeHtml(marketUrl)}" rel="noreferrer" target="_blank">Открыть подарок</a>
-    </div>` : ''}`);
+  const details = gift.details;
+  const traits = details?.traits;
+  const count = new Intl.NumberFormat('ru-RU');
+  const issued = Number.isSafeInteger(details?.issued) ? count.format(details.issued) +
+    (Number.isSafeInteger(details.total) ? ' из ' + count.format(details.total) : '') :
+    '<span class="detail-muted">Недоступно</span>';
+  const rows = details ? [
+    ['Владелец', ownerValue(details.owner)], ['Модель', traitValue(traits?.model)],
+    ['Фон', traitValue(traits?.backdrop)], ['Символ', traitValue(traits?.symbol)], ['Выпущено', issued]
+  ] : [];
+  const price = Number.isSafeInteger(gift.amountRubKopecks);
+  return `<div class="gift-detail">
+    <header class="gift-detail-heading"><h2 id="modal-title">${escapeHtml(gift.name)} <span>#${gift.serial}</span></h2>
+      ${gift.priceNanoTon ? '<span class="detail-status">В продаже</span>' : ''}</header>
+    ${picture(gift, 'detail-picture')}
+    <div class="gift-detail-info">
+      ${rows.length ? `<dl class="gift-facts">${rows.map(([label, value]) => `<div><dt>${label}</dt><dd>${value}</dd></div>`).join('')}</dl>` : ''}
+      ${price || gift.priceTon ? `<div class="gift-detail-price">
+        <span class="detail-muted">Цена лота</span>
+        ${price ? `<strong data-total>${!gift.checkout ? '≈ ' : ''}${money(gift.amountRubKopecks)}</strong>` : ''}
+        ${gift.priceTon ? `<span>${escapeHtml(gift.priceTon)} TON</span>` : ''}
+      </div>` : ''}
+      ${actions}
+      ${marketUrl ? `<a class="button secondary" href="${escapeHtml(marketUrl)}" rel="noreferrer" target="_blank">Открыть подарок</a>` : ''}
+    </div>
+  </div>`;
+}
+
+function openGift(gift) {
+  if (gift.checkout) return openCheckout(gift);
+  return openModal(giftDetail(gift));
 }
 
 grid.addEventListener('click', event => {
@@ -467,13 +512,11 @@ async function loadCatalog() {
 let draft;
 function openCheckout(gift) {
   draft = { gift, key: crypto.randomUUID(), priceNanoTon: gift.priceNanoTon, amount: gift.amountRubKopecks };
-  return openModal(`<h2 id="modal-title">${escapeHtml(gift.name)} #${gift.serial}</h2>
-    <p class="checkout-total" data-total>${money(draft.amount)}</p>
-    <form id="checkout-form">
+  return openModal(giftDetail(gift, `<form id="checkout-form">
       <label>Telegram ID получателя<input name="recipient" inputmode="numeric" pattern="[0-9]+" maxlength="16" required></label>
       <p class="form-feedback" role="status"></p>
       <button class="button primary" type="submit">Оформить заказ</button>
-    </form>`);
+    </form>`));
 }
 
 async function submitCheckout(form) {

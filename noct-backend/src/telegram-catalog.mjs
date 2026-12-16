@@ -19,7 +19,58 @@ async function newClient(config) {
     storage: config.sessionFile, disableUpdates: true });
 }
 
-function listing(gift) {
+const traitFields = {
+  starGiftAttributeModel: 'model', starGiftAttributeBackdrop: 'backdrop', starGiftAttributePattern: 'symbol'
+};
+const rarityKinds = {
+  starGiftAttributeRarityUncommon: 'uncommon', starGiftAttributeRarityRare: 'rare',
+  starGiftAttributeRarityEpic: 'epic', starGiftAttributeRarityLegendary: 'legendary'
+};
+
+function detailsFor(gift, publicOwners) {
+  const traits = {};
+  for (const attribute of gift.attributes ?? []) {
+    const field = traitFields[attribute._];
+    if (!field || typeof attribute.name !== 'string' || !attribute.name.trim()) continue;
+    const permille = attribute.rarity?.permille ?? attribute.rarityPermille;
+    traits[field] = {
+      name: attribute.name,
+      rarityPermille: Number.isInteger(permille) && permille >= 0 && permille <= 1000 ? permille : null,
+      rarity: rarityKinds[attribute.rarity?._] ?? null
+    };
+  }
+  const peer = gift.ownerId;
+  const publicOwner = peer?._ === 'peerUser' ? publicOwners.get('user:' + peer.userId) :
+    peer?._ === 'peerChannel' ? publicOwners.get('channel:' + peer.channelId) : null;
+  let owner = null;
+  if (typeof gift.ownerAddress === 'string' && /^[a-zA-Z0-9:_-]{12,128}$/.test(gift.ownerAddress)) {
+    owner = { type: 'address', value: gift.ownerAddress };
+  } else if (publicOwner) {
+    owner = { type: 'username', value: publicOwner };
+  } else if (typeof gift.ownerName === 'string' && gift.ownerName.trim()) {
+    owner = { type: 'name', value: gift.ownerName };
+  }
+  return {
+    owner, traits,
+    issued: Number.isSafeInteger(gift.availabilityIssued) && gift.availabilityIssued >= 0 ? gift.availabilityIssued : null,
+    total: Number.isSafeInteger(gift.availabilityTotal) && gift.availabilityTotal > 0 ? gift.availabilityTotal : null
+  };
+}
+
+function ownersFor(page) {
+  const owners = new Map();
+  for (const [prefix, peers] of [['user', page.users], ['channel', page.chats]]) {
+    for (const peer of peers ?? []) {
+      const username = peer.username ?? peer.usernames?.find(entry => entry.active)?.username;
+      if (typeof username === 'string' && /^[a-zA-Z0-9_]{3,32}$/.test(username)) {
+        owners.set(prefix + ':' + peer.id, username);
+      }
+    }
+  }
+  return owners;
+}
+
+function listing(gift, owners) {
   if (gift._ !== 'starGiftUnique' || gift.burned ||
       typeof gift.slug !== 'string' || !/^[a-z0-9]+-[1-9][0-9]*$/i.test(gift.slug) ||
       typeof gift.title !== 'string' || !gift.title.trim() ||
@@ -34,7 +85,8 @@ function listing(gift) {
     id: 'telegram:' + slug, sourceId: slug, name: gift.title, serial: gift.num,
     priceNanoTon: nanos, priceTon: fraction ? whole + '.' + fraction : whole,
     telegramUrl: 'https://t.me/nft/' + gift.slug,
-    imageUrl: 'https://nft.fragment.com/gift/' + slug + '.medium.jpg'
+    imageUrl: 'https://nft.fragment.com/gift/' + slug + '.medium.jpg',
+    details: detailsFor(gift, owners)
   };
 }
 
@@ -55,8 +107,9 @@ export function createTelegramCatalog({ call, now = Date.now }) {
       const results = new Map();
       for (const gift of collections) {
         const page = await call({ _: 'payments.getResaleStarGifts', giftId: gift.id, offset: '', limit: 25 }, options);
+        const owners = ownersFor(page);
         for (const entry of page.gifts) {
-          const item = listing(entry);
+          const item = listing(entry, owners);
           if (item) results.set(item.id, item);
         }
       }

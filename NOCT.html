@@ -168,7 +168,86 @@ dialog::backdrop { background: #040609c9; }
 .close-modal { position: absolute; top: 12px; right: 12px; z-index: 3; }
 .modal-frame h2 { font-size: 27px; margin: 0 42px 10px 0; }
 .modal-frame p { color: var(--muted); line-height: 1.55; margin-bottom: 16px; }
-.modal-picture { aspect-ratio: 1.13; border-radius: 8px; margin-bottom: 16px; }
+dialog:has(.gift-detail) { width: min(840px, calc(100% - 32px)); }
+.gift-detail {
+  display: grid;
+  grid-template-columns: minmax(0, .9fr) minmax(0, 1fr);
+  gap: 18px 22px;
+  align-items: start;
+}
+.gift-detail-heading {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  align-items: center;
+  padding-right: 42px;
+}
+.modal-frame .gift-detail-heading h2 {
+  margin: 0;
+  font-size: clamp(24px, 3.5vw, 36px);
+  letter-spacing: -.045em;
+}
+.gift-detail-heading h2 span { color: var(--muted); font-weight: 500; }
+.detail-status {
+  color: #b6d7f6;
+  background: #1b2c40;
+  border: 1px solid #2e4560;
+  padding: 5px 8px;
+  border-radius: 6px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.detail-picture { aspect-ratio: 1; border-radius: 10px; }
+.detail-picture img { object-fit: contain; }
+.gift-detail-info { min-width: 0; display: grid; gap: 13px; }
+.gift-detail-info > .button { justify-self: start; }
+.gift-facts {
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--panel-raised);
+}
+.gift-facts > div {
+  display: grid;
+  grid-template-columns: 90px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 8px;
+  padding: 11px 13px;
+}
+.gift-facts > div + div { border-top: 1px solid var(--line); }
+.gift-facts dt, .detail-muted { color: var(--muted); font-size: 14px; }
+.gift-facts dd { margin: 0; font-size: 15px; font-weight: 650; overflow-wrap: anywhere; }
+.gift-facts a, .detail-address { color: var(--blue); }
+.detail-address { font-size: 13px; }
+.detail-rarity {
+  display: inline-block;
+  padding: 2px 6px;
+  border-radius: 4px;
+  color: #b5cfff;
+  background: #233550;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.gift-detail-price {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+.gift-detail-price .detail-muted { flex-basis: 100%; }
+.gift-detail-price strong { font-size: 23px; color: var(--ink); }
+.gift-detail-price strong + span { font-size: 14px; color: var(--muted); }
+@media (max-width: 610px) {
+  .gift-detail { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .gift-detail-heading { padding-right: 38px; }
+  .detail-picture { width: min(100%, 300px); justify-self: center; }
+  .gift-facts > div { grid-template-columns: 72px minmax(0, 1fr); }
+}
 .modal-frame label { display: grid; gap: 8px; color: #e1e9f4; font-size: 14px; }
 .modal-frame input { width: 100%; padding: 10px; background: #0c1016; border: 1px solid #3c4a60; color: var(--ink); border-radius: 7px; }
 .modal-frame form .button { margin-top: 15px; }
@@ -236,7 +315,6 @@ dialog::backdrop { background: #040609c9; }
 
 .hero { overflow: clip; }
 .listing-price { display: block; flex-basis: 100%; color: var(--blue); margin-top: 4px; }
-.checkout-total { color: var(--blue) !important; font-size: 1.5rem; font-weight: 700; }
 .form-feedback:empty, #catalog-note:empty { display: none; }
 .form-feedback, .section-head #catalog-note { color: var(--muted); }
 .modal-frame form { display: grid; gap: 12px; }
@@ -803,16 +881,61 @@ async function closeModal() {
   closingModal = false;
 }
 
-function openGift(gift) {
-  if (gift.checkout) return openCheckout(gift);
+function traitValue(trait) {
+  if (!trait?.name) return '<span class="detail-muted">Недоступно</span>';
+  const rarityLabels = { uncommon: 'Необычный', rare: 'Редкий', epic: 'Эпический', legendary: 'Легендарный' };
+  const rarity = Number.isInteger(trait.rarityPermille) ?
+    new Intl.NumberFormat('ru-RU', { style: 'percent', maximumFractionDigits: 1 }).format(trait.rarityPermille / 1000) :
+    rarityLabels[trait.rarity];
+  return `${escapeHtml(trait.name)}${rarity ? ` <span class="detail-rarity">${escapeHtml(rarity)}</span>` : ''}`;
+}
+
+function ownerValue(owner) {
+  if (!owner?.value) return '<span class="detail-muted">Недоступно</span>';
+  const full = escapeHtml(owner.value);
+  if (owner.type === 'username' && /^[a-zA-Z0-9_]{3,32}$/.test(owner.value)) {
+    return `<a href="https://t.me/${full}" target="_blank" rel="noreferrer">@${full}</a>`;
+  }
+  if (owner.type === 'address' && owner.value.length > 23) {
+    return `<code class="detail-address" title="${full}" aria-label="${full}">${escapeHtml(owner.value.slice(0, 12))}…${escapeHtml(owner.value.slice(-8))}</code>`;
+  }
+  return full;
+}
+
+function giftDetail(gift, actions = '') {
   const marketUrl = safeHttps(gift.marketUrl) || safeHttps(gift.telegramUrl) ||
     (gift.sourceId ? '' : `https://t.me/nft/${gift.slug}`);
-  openModal(`${picture(gift, 'modal-picture')}
-    <h2 id="modal-title">${escapeHtml(gift.name)} #${gift.serial}</h2>
-    <p>${Number.isSafeInteger(gift.amountRubKopecks) ? `Ориентир ${money(gift.amountRubKopecks)}` : 'Подарок из коллекции Telegram.'}</p>
-    ${marketUrl ? `<div class="modal-links">
-      <a class="button secondary" href="${escapeHtml(marketUrl)}" rel="noreferrer" target="_blank">Открыть подарок</a>
-    </div>` : ''}`);
+  const details = gift.details;
+  const traits = details?.traits;
+  const count = new Intl.NumberFormat('ru-RU');
+  const issued = Number.isSafeInteger(details?.issued) ? count.format(details.issued) +
+    (Number.isSafeInteger(details.total) ? ' из ' + count.format(details.total) : '') :
+    '<span class="detail-muted">Недоступно</span>';
+  const rows = details ? [
+    ['Владелец', ownerValue(details.owner)], ['Модель', traitValue(traits?.model)],
+    ['Фон', traitValue(traits?.backdrop)], ['Символ', traitValue(traits?.symbol)], ['Выпущено', issued]
+  ] : [];
+  const price = Number.isSafeInteger(gift.amountRubKopecks);
+  return `<div class="gift-detail">
+    <header class="gift-detail-heading"><h2 id="modal-title">${escapeHtml(gift.name)} <span>#${gift.serial}</span></h2>
+      ${gift.priceNanoTon ? '<span class="detail-status">В продаже</span>' : ''}</header>
+    ${picture(gift, 'detail-picture')}
+    <div class="gift-detail-info">
+      ${rows.length ? `<dl class="gift-facts">${rows.map(([label, value]) => `<div><dt>${label}</dt><dd>${value}</dd></div>`).join('')}</dl>` : ''}
+      ${price || gift.priceTon ? `<div class="gift-detail-price">
+        <span class="detail-muted">Цена лота</span>
+        ${price ? `<strong data-total>${!gift.checkout ? '≈ ' : ''}${money(gift.amountRubKopecks)}</strong>` : ''}
+        ${gift.priceTon ? `<span>${escapeHtml(gift.priceTon)} TON</span>` : ''}
+      </div>` : ''}
+      ${actions}
+      ${marketUrl ? `<a class="button secondary" href="${escapeHtml(marketUrl)}" rel="noreferrer" target="_blank">Открыть подарок</a>` : ''}
+    </div>
+  </div>`;
+}
+
+function openGift(gift) {
+  if (gift.checkout) return openCheckout(gift);
+  return openModal(giftDetail(gift));
 }
 
 grid.addEventListener('click', event => {
@@ -972,13 +1095,11 @@ async function loadCatalog() {
 let draft;
 function openCheckout(gift) {
   draft = { gift, key: crypto.randomUUID(), priceNanoTon: gift.priceNanoTon, amount: gift.amountRubKopecks };
-  return openModal(`<h2 id="modal-title">${escapeHtml(gift.name)} #${gift.serial}</h2>
-    <p class="checkout-total" data-total>${money(draft.amount)}</p>
-    <form id="checkout-form">
+  return openModal(giftDetail(gift, `<form id="checkout-form">
       <label>Telegram ID получателя<input name="recipient" inputmode="numeric" pattern="[0-9]+" maxlength="16" required></label>
       <p class="form-feedback" role="status"></p>
       <button class="button primary" type="submit">Оформить заказ</button>
-    </form>`);
+    </form>`));
 }
 
 async function submitCheckout(form) {

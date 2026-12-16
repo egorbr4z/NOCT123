@@ -7,6 +7,13 @@ import { createTelegramCatalog } from '../src/telegram-catalog.mjs';
 const collection = { _: 'starGift', id: 11n, availabilityResale: 5n };
 const gift = {
   _: 'starGiftUnique', slug: 'InstantRamen-42', title: 'Instant Ramen', num: 42,
+  ownerId: { _: 'peerUser', userId: 7n },
+  availabilityIssued: 350, availabilityTotal: 500,
+  attributes: [
+    { _: 'starGiftAttributeModel', name: 'Caramel', rarity: { _: 'starGiftAttributeRarity', permille: 12 } },
+    { _: 'starGiftAttributeBackdrop', name: 'French Blue', rarity: { _: 'starGiftAttributeRarityEpic' } },
+    { _: 'starGiftAttributePattern', name: 'Hermit Shell', rarityPermille: 5 }
+  ],
   resellAmount: [{ _: 'starsAmount', amount: 800n }, { _: 'starsTonAmount', amount: 8_125_000_000n }]
 };
 
@@ -19,7 +26,7 @@ test('Telegram catalog keeps TON listings, caches the result and enforces a sing
       if (method._ === 'payments.getStarGifts') return { gifts: [
         collection, { _: 'starGift', id: 77n, availabilityResale: 0n }
       ] };
-      return { gifts: [
+      return { users: [{ id: 7n, username: 'test_owner' }], gifts: [
         gift, { ...gift, slug: 'InstantRamen-43', num: 43, resellAmount: [{ _: 'starsAmount', amount: 800n }] },
         { ...gift, slug: 'InstantRamen-44', num: 44, burned: true }
       ] };
@@ -36,6 +43,15 @@ test('Telegram catalog keeps TON listings, caches the result and enforces a sing
   assert.equal(items[0].priceNanoTon, '8125000000');
   assert.equal(items[0].priceTon, '8.125');
   assert.equal(items[0].telegramUrl, 'https://t.me/nft/InstantRamen-42');
+  assert.deepEqual(items[0].details, {
+    owner: { type: 'username', value: 'test_owner' },
+    traits: {
+      model: { name: 'Caramel', rarityPermille: 12, rarity: null },
+      backdrop: { name: 'French Blue', rarityPermille: null, rarity: 'epic' },
+      symbol: { name: 'Hermit Shell', rarityPermille: 5, rarity: null }
+    },
+    issued: 350, total: 500
+  });
 });
 
 test('Telegram search honors a flood wait without repeating calls', async () => {
