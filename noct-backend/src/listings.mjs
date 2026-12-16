@@ -1,10 +1,40 @@
-import { load } from 'cheerio';
+import { parse } from 'parse5';
 
 const sourceUrl = 'https://fragment.com/gifts?filter=sale&sort=price_asc';
 const cacheMs = 30_000;
 const failedRetryMs = 15_000;
 const nanosPerTon = 1_000_000_000n;
 const priceDivisor = 10_000_000_000n;
+
+function* descendants(root) {
+  const pending = [...(root?.childNodes ?? [])].reverse();
+  while (pending.length) {
+    const node = pending.pop();
+    yield node;
+    for (let index = (node.childNodes?.length ?? 0) - 1; index >= 0; index--) {
+      pending.push(node.childNodes[index]);
+    }
+  }
+}
+
+function attribute(node, name) {
+  return node?.attrs?.find(item => item.name === name)?.value;
+}
+
+function hasClasses(node, ...names) {
+  const classes = attribute(node, 'class')?.split(/\s+/) ?? [];
+  return names.every(name => classes.includes(name));
+}
+
+function firstWithClasses(root, ...names) {
+  for (const node of descendants(root)) {
+    if (hasClasses(node, ...names)) return node;
+  }
+}
+
+function textContent(root) {
+  return [...descendants(root)].filter(node => node.nodeName === '#text').map(node => node.value).join('').trim();
+}
 
 export function nanoTon(price) {
   const amount = /^(\d+|\d{1,3}(?:,\d{3})+)(?:\.(\d{1,9}))?$/.exec(price);
@@ -16,19 +46,19 @@ export function nanoTon(price) {
 }
 
 export function parseFragmentPage(html) {
-  const $ = load(html);
-  const grid = $('.tm-catalog-grid');
-  if (grid.length !== 1) throw new Error('Fragment listing grid missing');
+  const document = parse(html);
+  const grids = [...descendants(document)].filter(node => hasClasses(node, 'tm-catalog-grid'));
+  if (grids.length !== 1) throw new Error('Fragment listing grid missing');
 
   const items = new Map();
   let saleCards = 0;
-  for (const card of grid.find('a.tm-grid-item')) {
-    const row = $(card);
-    if (row.find('.tm-grid-item-status.tm-status-avail').text().trim() !== 'For sale') continue;
+  for (const card of descendants(grids[0])) {
+    if (card.tagName !== 'a' || !hasClasses(card, 'tm-grid-item')) continue;
+    if (textContent(firstWithClasses(card, 'tm-grid-item-status', 'tm-status-avail')) !== 'For sale') continue;
     saleCards++;
-    const match = row.attr('href')?.match(/^\/gift\/([a-z0-9]+-([1-9][0-9]*))(?:\?|$)/);
-    const name = row.find('.item-name').text().trim();
-    const price = row.find('.tm-grid-item-value.icon-ton').text().trim();
+    const match = attribute(card, 'href')?.match(/^\/gift\/([a-z0-9]+-([1-9][0-9]*))(?:\?|$)/);
+    const name = textContent(firstWithClasses(card, 'item-name'));
+    const price = textContent(firstWithClasses(card, 'tm-grid-item-value', 'icon-ton'));
     const nanos = nanoTon(price);
     if (!match || !name || !nanos) continue;
 
@@ -59,18 +89,20 @@ export async function readFragmentListing(slug, { fetcher = fetch } = {}) {
   });
   if (response.status === 404 || response.status === 410) return null;
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  const $ = load(await response.text());
-  const title = $('.tm-section-header-title').first().text().trim();
+  const document = parse(await response.text());
+  const title = textContent(firstWithClasses(document, 'tm-section-header-title'));
   if (!title.endsWith(` #${slug.split('-').at(-1)}`)) throw new Error('Fragment gift title mismatch');
-  const status = $('.tm-section-header-status').first().text().trim();
-  if (!status || status === 'For sale' && !$('.js-buy-now-btn').length) {
+  const status = textContent(firstWithClasses(document, 'tm-section-header-status'));
+  const buyButton = firstWithClasses(document, 'js-buy-now-btn');
+  if (!status || status === 'For sale' && !buyButton) {
     throw new Error('Fragment gift sale status missing');
   }
   if (status !== 'For sale') return null;
-  const amount = nanoTon($('.js-buy-now-btn').attr('data-bid-amount') ?? '');
-  const displayed = nanoTon($('.tm-section-bid-info .table-cell-value.icon-ton').text().trim());
+  const amount = nanoTon(attribute(buyButton, 'data-bid-amount') ?? '');
+  const priceBox = firstWithClasses(document, 'tm-section-bid-info');
+  const displayed = nanoTon(textContent(firstWithClasses(priceBox, 'table-cell-value', 'icon-ton')));
   if (!amount || amount !== displayed) throw new Error('Fragment sale price mismatch');
-  const deadline = $('.tm-countdown-timer').attr('datetime');
+  const deadline = attribute(firstWithClasses(document, 'tm-countdown-timer'), 'datetime');
   const saleEndsAt = deadline ? Date.parse(deadline) : null;
   if (deadline && !Number.isFinite(saleEndsAt)) throw new Error('Invalid Fragment sale deadline');
   return { title, priceNanoTon: amount, saleEndsAt };
