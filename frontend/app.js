@@ -11,6 +11,7 @@ const icons = {
   sort: '<path d="M4 6h16M7 12h10m-7 6h4"/>',
   chevron: '<path d="m7 10 5 5 5-5"/>',
   close: '<path d="m6 6 12 12M18 6 6 18"/>',
+  user: '<circle cx="12" cy="8" r="3.5"/><path d="M5 21v-2a7 7 0 0 1 14 0v2"/>',
   telegram: '<path d="m3 11 17-6-4 14-5-4-3 3v-6l8-5-10 6z" fill="currentColor" stroke="none"/>'
 };
 
@@ -38,6 +39,7 @@ const search = $('#search');
 const sort = $('#sort');
 const empty = $('#empty');
 const savedToggle = $('#saved-toggle');
+const accountToggle = $('#account-toggle');
 const showAll = $('#show-all');
 const catalogTail = $('#catalog-tail');
 const catalogProgress = $('#catalog-progress');
@@ -491,6 +493,69 @@ async function api(path, body, key, signal) {
   return data;
 }
 
+async function readAccount() {
+  const state = await api('/account');
+  accountToggle.hidden = !state.enabled;
+  accountToggle.classList.toggle('signed-in', Boolean(state.account));
+  accountToggle.setAttribute('aria-label', state.account ? 'Личный кабинет' : 'Войти через Telegram');
+  return state;
+}
+
+async function openAccount(message = '') {
+  let state;
+  try { state = await readAccount(); }
+  catch { state = null; }
+  const notice = message ? `<p role="status">${escapeHtml(message)}</p>` : '';
+  if (!state?.enabled) {
+    return openModal('<h2 id="modal-title">Личный кабинет</h2><p>Вход временно недоступен. Попробуй позже.</p>');
+  }
+  if (!state.account) {
+    return openModal(`<h2 id="modal-title">Личный кабинет</h2>${notice}
+      <a class="button primary" href="/api/v1/auth/telegram">${symbol('telegram')} Войти через Telegram</a>`);
+  }
+  const { name, username, telegramId } = state.account;
+  const profileName = name || (username ? '@' + username : 'Аккаунт Telegram');
+  return openModal(`<h2 id="modal-title">Личный кабинет</h2>${notice}
+    <div class="account-profile">
+      ${symbol('telegram')}
+      <div><strong>${escapeHtml(profileName)}</strong>
+        <small>${name && username ? '@' + escapeHtml(username) + ' · ' : ''}Telegram ID ${escapeHtml(telegramId)}</small></div>
+    </div>
+    <button class="button secondary" id="account-logout" type="button">Выйти</button>
+    <p class="form-feedback" id="account-feedback" role="status"></p>`);
+}
+
+accountToggle.addEventListener('click', () => openAccount());
+modalContent.addEventListener('click', async event => {
+  const button = event.target.closest('#account-logout');
+  if (!button) return;
+  button.disabled = true;
+  try {
+    await api('/auth/logout', {});
+    await openAccount('Ты вышел из аккаунта.');
+  } catch {
+    if (button.isConnected) {
+      button.disabled = false;
+      $('#account-feedback').textContent = 'Не удалось выйти. Попробуй ещё раз.';
+    }
+  }
+});
+
+async function initializeAccount() {
+  const url = new URL(location.href);
+  const action = url.searchParams.get('account');
+  if (['open', 'connected', 'login-error'].includes(action)) {
+    url.searchParams.delete('account');
+    history.replaceState(null, '', url.pathname + url.search + url.hash);
+    await openAccount(action === 'login-error' ? 'Не удалось войти. Попробуй ещё раз.' : '');
+    return;
+  }
+  await readAccount().catch(() => {});
+}
+window.addEventListener('pageshow', event => {
+  if (event.persisted) void readAccount().catch(() => {});
+});
+
 const feedPageSize = 24;
 const pageMargin = 720;
 const catalogPages = new Map();
@@ -845,6 +910,7 @@ window.addEventListener('scroll', scheduleScrollEffects, { passive: true });
 window.addEventListener('resize', scheduleScrollEffects);
 reducedMotion.addEventListener('change', scheduleScrollEffects);
 loadCatalog();
+initializeAccount();
 refreshQuote();
 if (uuid.test(lastOrderId ?? '')) $('#last-order').hidden = false;
 const returnedOrderId = new URLSearchParams(location.search).get('orderId');

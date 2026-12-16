@@ -16,6 +16,8 @@ import { createAnore } from './anore.mjs';
 import { createDemo } from './demo.mjs';
 import { createTelegramMarketplace, telegramConfig } from './telegram-catalog.mjs';
 import { catalogQuery, createCatalogIndex } from './catalog-index.mjs';
+import { createTelegramAccounts, telegramLoginConfig } from './telegram-login.mjs';
+import { botWebhookPath, createTelegramBot, telegramBotConfig } from './telegram-bot.mjs';
 
 class HttpError extends Error {
   constructor(status, code) {
@@ -33,14 +35,14 @@ function json(response, status, body) {
   response.end(JSON.stringify(body));
 }
 
-async function readJson(request, verify) {
+async function readJson(request, verify, limit = 4096) {
   const contentType = request.headers['content-type']?.split(';')[0].trim().toLowerCase();
   if (contentType !== 'application/json') throw new HttpError(415, 'expected_json');
   const buffer = [];
   let size = 0;
   for await (const chunk of request.iterator({ destroyOnReturn: false })) {
     size += chunk.length;
-    if (size > 4096) throw new HttpError(413, 'body_too_large');
+    if (size > limit) throw new HttpError(413, 'body_too_large');
     buffer.push(chunk);
   }
   const raw = Buffer.concat(buffer);
@@ -50,6 +52,15 @@ async function readJson(request, verify) {
   } catch {
     throw new HttpError(400, 'invalid_json');
   }
+}
+
+function redirect(response, { location, cookies }) {
+  response.writeHead(303, {
+    Location: location,
+    'Cache-Control': 'no-store',
+    'Referrer-Policy': 'no-referrer',
+    ...(cookies && { 'Set-Cookie': cookies })
+  }).end();
 }
 
 function handle(value, pattern, error) {
@@ -73,7 +84,10 @@ export function createApi({
   markupBps = 0,
   deliveryFeeKopecks = 0,
   workIntervalMs = 1000,
-  frontendFile
+  frontendFile,
+  telegramLogin,
+  telegramBot,
+  loginFetch = fetch
 } = {}) {
   if (database !== ':memory:') mkdirSync(dirname(database), { recursive: true });
   const db = new DatabaseSync(database);
@@ -92,6 +106,8 @@ export function createApi({
     INSERT INTO username_requests VALUES (?, ?, ?, ?)
     ON CONFLICT (desired_name, telegram_contact) DO NOTHING
   `);
+  const accounts = telegramLogin && createTelegramAccounts(db, telegramLogin, { now, fetcher: loginFetch });
+  const bot = telegramBot && createTelegramBot(telegramBot);
   const find = db.prepare(`
     SELECT id, desired_name AS username, created_at AS createdAt
     FROM username_requests WHERE desired_name = ? AND telegram_contact = ?
@@ -137,7 +153,8 @@ export function createApi({
         }).end(request.method === 'HEAD' ? undefined : html);
         return;
       }
-      if (frontendOrigin && request.headers.origin === frontendOrigin && !path.includes('/admin/')) {
+      const privateRoute = path === '/api/v1/account' || path.startsWith('/api/v1/auth/') || path === botWebhookPath;
+      if (frontendOrigin && request.headers.origin === frontendOrigin && !path.includes('/admin/') && !privateRoute) {
         response.setHeader('Access-Control-Allow-Origin', frontendOrigin);
         response.setHeader('Vary', 'Origin');
         if (request.method === 'OPTIONS') {
@@ -155,6 +172,13 @@ export function createApi({
         '/api/v1/orders': 'POST',
         '/api/v1/rates/ton-rub': 'GET',
         '/api/v1/username-requests': 'POST',
+        '/api/v1/account': 'GET',
+        ...(accounts && {
+          '/api/v1/auth/telegram': 'GET',
+          '/api/v1/auth/telegram/callback': 'GET',
+          '/api/v1/auth/logout': 'POST'
+        }),
+        ...(bot && { [botWebhookPath]: 'POST' }),
         ...(marketplace && { '/api/v1/checkout/listings': 'GET' }),
         ...(commerce && { '/api/v1/admin/reviews': 'GET' }),
         ...(commerce && gateway.mode === 'anore' && { '/api/v1/webhooks/anore': 'POST' }),
@@ -178,6 +202,24 @@ export function createApi({
       if (path.startsWith('/api/v1/admin/') && !isAdmin(request)) throw new HttpError(401, 'admin_required');
 
       if (path === '/health') return json(response, 200, { status: 'ok' });
+      if (path === '/api/v1/account') {
+        return json(response, 200, { enabled: Boolean(accounts), account: accounts?.current(request.headers.cookie) ?? null });
+      }
+      if (path === '/api/v1/auth/telegram') return redirect(response, accounts.start(request.headers.cookie));
+      if (path === '/api/v1/auth/telegram/callback') {
+        return redirect(response, await accounts.finish(url.searchParams, request.headers.cookie));
+      }
+      if (path === '/api/v1/auth/logout') {
+        if (request.headers.origin !== accounts.origin) throw new HttpError(403, 'invalid_origin');
+        response.setHeader('Set-Cookie', accounts.signOut(request.headers.cookie));
+        return json(response, 200, { account: null });
+      }
+      if (path === botWebhookPath) {
+        if (!bot.accepts(request.headers['x-telegram-bot-api-secret-token'])) throw new HttpError(403, 'invalid_bot_secret');
+        const reply = bot.reply(await readJson(request, undefined, 64 * 1024));
+        if (reply) return json(response, 200, reply);
+        return response.writeHead(204, { 'Cache-Control': 'no-store' }).end();
+      }
       if (path === '/api/v1/admin/username-requests') return json(response, 200, { items: usernameRequests.all() });
       if (path === '/api/v1/admin/reviews') return json(response, 200, { items: commerce.reviews() });
       if (adminDetail) {
@@ -345,6 +387,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     simulatePayments ? resolve('data/noct-simulation.sqlite') : live && !telegram ? resolve('data/noct-anore.sqlite') : undefined);
   const server = createApi({
     database, simulatePayments, demo, adminToken, frontendOrigin, markupBps, deliveryFeeKopecks,
+    telegramLogin: telegramLoginConfig(), telegramBot: telegramBotConfig(),
     frontendFile: new URL('../../NOCT.html', import.meta.url), ...providers
   });
   server.listen(port, '127.0.0.1', () => console.log(`NOCT API: http://127.0.0.1:${server.address().port}`));

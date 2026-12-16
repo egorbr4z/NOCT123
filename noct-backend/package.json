@@ -9,7 +9,8 @@
   "scripts": {
     "start": "node --env-file-if-exists=.env src/server.mjs",
     "test": "node --test",
-    "telegram:login": "node --env-file-if-exists=.env src/telegram-catalog.mjs"
+    "telegram:login": "node --env-file-if-exists=.env src/telegram-catalog.mjs",
+    "telegram:bot:setup": "node --env-file-if-exists=.env src/telegram-bot.mjs"
   },
   "dependencies": {
     "@mtcute/node": "0.32.9",

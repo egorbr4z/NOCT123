@@ -55,6 +55,7 @@ svg { width: 1em; height: 1em; display: block; flex: none; }
 .quote-state.live { background: #84ad88; }
 .quote-state.stale { background: #ccad76; }
 .icon-button { width: 40px; }
+.account-toggle.signed-in { color: var(--blue); border-color: #476289; }
 .icon-button[aria-pressed=true] [data-icon=heart] svg { fill: var(--blue); stroke: var(--blue); }
 
 .hero-inner { display: grid; grid-template-columns: 1.04fr 1fr; align-items: center; gap: 2%; padding-block: clamp(46px, 5vw, 78px); }
@@ -244,6 +245,11 @@ dialog:has(.gift-detail) { width: min(840px, calc(100% - 32px)); }
 .modal-frame input { width: 100%; padding: 10px; background: #0c1016; border: 1px solid #3c4a60; color: var(--ink); border-radius: 7px; }
 .modal-frame form .button { margin-top: 15px; }
 .modal-links { display: flex; flex-wrap: wrap; gap: 8px; }
+.account-profile { display: flex; align-items: center; gap: 14px; padding: 14px; margin: 18px 0; background: var(--panel-raised); border: 1px solid var(--line); border-radius: 9px; }
+.account-profile [data-icon] { color: var(--blue); flex: 0 0 auto; font-size: 24px; }
+.account-profile div { min-width: 0; overflow-wrap: anywhere; }
+.account-profile strong, .account-profile small { display: block; }
+.account-profile small { color: var(--muted); margin-top: 4px; }
 .toast { position: fixed; z-index: 20; right: 20px; bottom: 20px; padding: 11px 14px; border: 1px solid #4d6793; border-radius: 8px; color: #e8f0ff; background: #1a2841; opacity: 0; transform: translateY(9px); pointer-events: none; transition: opacity .22s ease, transform .22s ease; }
 .toast.show { opacity: 1; transform: none; }
 [data-scroll] { opacity: var(--scroll-opacity, 1); translate: 0 var(--scroll-offset, 0px); }

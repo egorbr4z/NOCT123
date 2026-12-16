@@ -30,6 +30,15 @@ Invoke-RestMethod 'http://127.0.0.1:3000/api/v1/username-requests' -Method Post 
 
 Живые лоты доступны по адресу `http://127.0.0.1:3000/api/v1/listings`. Источник — публичная HTML-страница Fragment с сортировкой по возрастанию цены. Сервер обновляет выборку по запросу и кэширует её на 30 секунд. Ответ содержит время наблюдения лота `observedAt` и время обновления курса `rate.updatedAt`. Сумма `estimatedPriceRubKopecks` — пересчёт цены площадки без комиссий и наценки. При недоступности источника или свежего курса маршрут возвращает `503`.
 
+## Вход покупателя и бот NOCT
+
+1. Создайте бота магазина в [BotFather](https://t.me/BotFather). В настройках **Login Widget** добавьте HTTPS-адрес витрины и адрес возврата `https://mrvelora.xyz/api/v1/auth/telegram/callback`. Оставьте алгоритм подписи `RS256`. Скопируйте Client ID и Client Secret из настроек входа. [Telegram Login](https://core.telegram.org/bots/telegram-login)
+2. В `noct-backend/.env` укажите `NOCT_PUBLIC_ORIGIN=https://mrvelora.xyz`, `TELEGRAM_LOGIN_CLIENT_ID` и `TELEGRAM_LOGIN_CLIENT_SECRET`. Для бота добавьте `TELEGRAM_BOT_WEBHOOK_SECRET` (например, значение из `openssl rand -hex 32`) и `TELEGRAM_BOT_TOKEN` того же бота. Перезапустите бэкенд.
+3. Из папки `noct-backend` запустите `npm run telegram:bot:setup`. Команда устанавливает webhook на `/api/v1/webhooks/telegram-bot` и регистрирует `/start`, `/account` и `/help` в личных чатах. Внешний HTTPS-адрес должен быть доступен Telegram. Внутренний порт NOCT задаётся отдельно. [Telegram Bot API](https://core.telegram.org/bots/api#setwebhook)
+4. Откройте личный чат с ботом и отправьте `/start`. Перейдите в кабинет, войдите через Telegram, выйдите и войдите повторно.
+
+Витрина вызывает `GET /api/v1/account`. В этом ответе отображается только профиль текущего сеанса. Вход привязывает кабинет к подтверждённому Telegram ID, поэтому смена `@username` обновляет профиль в том же аккаунте. Учётные записи и сеансы хранятся в SQLite. У пользователя магазина и у серверного аккаунта, который читает маркет, независимые авторизации.
+
 ## Заказ на подарок
 
 ```powershell
