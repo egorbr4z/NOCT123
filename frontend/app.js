@@ -447,7 +447,7 @@ async function loadCatalog() {
     })).filter(item => /^[a-z0-9-]+$/.test(item.slug) && Number.isSafeInteger(item.serial) && typeof item.name === 'string');
     note.textContent = !shopGifts.length ? 'Пока нет доступных подарков.' :
       response.mode === 'demo' ? 'Деморежим. Покупки и доставка тестовые.' :
-        response.mode === 'catalog' ? 'Лоты Portals. Оформление заказа пока недоступно.' :
+        response.mode === 'catalog' ? `Лоты ${response.source === 'Telegram' ? 'Telegram' : 'Portals'}. Оформление заказа пока недоступно.` :
           checkout ? '' : 'Лоты Fragment. Рублёвые цены справочные.';
   } catch (error) {
     note.textContent = location.protocol === 'file:' ? 'Для оформления открой витрину через запущенный сервер NOCT.' :

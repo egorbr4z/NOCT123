@@ -8,9 +8,11 @@
   },
   "scripts": {
     "start": "node src/server.mjs",
-    "test": "node --test"
+    "test": "node --test",
+    "telegram:login": "node src/telegram-catalog.mjs"
   },
   "dependencies": {
+    "@mtcute/node": "0.32.9",
     "parse5": "7.3.0"
   }
 }

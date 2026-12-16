@@ -1,0 +1,141 @@
+import { access, mkdir } from 'node:fs/promises';
+import { dirname, resolve } from 'node:path';
+import { createInterface } from 'node:readline/promises';
+import { Writable } from 'node:stream';
+import { pathToFileURL } from 'node:url';
+
+export function telegramConfig(env = process.env) {
+  const apiId = Number(env.TELEGRAM_API_ID);
+  const apiHash = env.TELEGRAM_API_HASH;
+  if (!Number.isSafeInteger(apiId) || apiId < 1 || !/^[a-f0-9]{32}$/i.test(apiHash ?? '')) {
+    throw new Error('Set TELEGRAM_API_ID and TELEGRAM_API_HASH from my.telegram.org');
+  }
+  return { apiId, apiHash, sessionFile: resolve(env.TELEGRAM_SESSION_FILE ?? 'data/telegram.session') };
+}
+
+async function newClient(config) {
+  const { TelegramClient } = await import('@mtcute/node');
+  return new TelegramClient({ apiId: config.apiId, apiHash: config.apiHash,
+    storage: config.sessionFile, disableUpdates: true });
+}
+
+function listing(gift) {
+  if (gift._ !== 'starGiftUnique' || gift.burned ||
+      typeof gift.slug !== 'string' || !/^[a-z0-9]+-[1-9][0-9]*$/i.test(gift.slug) ||
+      typeof gift.title !== 'string' || !gift.title.trim() ||
+      !Number.isSafeInteger(gift.num) || gift.num < 1) return null;
+  const nanos = gift.resellAmount?.find(amount => amount._ === 'starsTonAmount')?.amount.toString();
+  if (!/^[1-9][0-9]{0,20}$/.test(nanos ?? '')) return null;
+  const nanoton = BigInt(nanos);
+  const whole = (nanoton / 1_000_000_000n).toString();
+  const fraction = nanos.padStart(10, '0').slice(-9).replace(/0+$/, '');
+  const slug = gift.slug.toLowerCase();
+  return {
+    id: 'telegram:' + slug, sourceId: slug, name: gift.title, serial: gift.num,
+    priceNanoTon: nanos, priceTon: fraction ? whole + '.' + fraction : whole,
+    telegramUrl: 'https://t.me/nft/' + gift.slug,
+    imageUrl: 'https://nft.fragment.com/gift/' + slug + '.medium.jpg'
+  };
+}
+
+export function createTelegramCatalog({ call, now = Date.now }) {
+  let items;
+  let loadedAt;
+  let nextAttempt = -Infinity;
+  let pending;
+  let lastError;
+
+  async function load() {
+    try {
+      const options = { floodSleepThreshold: 0, abortSignal: AbortSignal.timeout(15000) };
+      const kinds = await call({ _: 'payments.getStarGifts', hash: 0 }, options);
+      if (!Array.isArray(kinds.gifts)) throw new Error('Unexpected Telegram gift list');
+      const collections = kinds.gifts.filter(gift => gift._ === 'starGift' && Number(gift.availabilityResale ?? 0) > 0)
+        .sort((a, b) => Number(b.availabilityResale) - Number(a.availabilityResale)).slice(0, 8);
+      const results = new Map();
+      for (const gift of collections) {
+        const page = await call({ _: 'payments.getResaleStarGifts', giftId: gift.id, offset: '', limit: 25 }, options);
+        for (const entry of page.gifts) {
+          const item = listing(entry);
+          if (item) results.set(item.id, item);
+        }
+      }
+      items = [...results.values()].sort((a, b) => {
+        const difference = BigInt(a.priceNanoTon) - BigInt(b.priceNanoTon);
+        return difference < 0n ? -1 : difference > 0n ? 1 : 0;
+      }).slice(0, 60);
+      loadedAt = now();
+      nextAttempt = loadedAt + 60_000;
+      lastError = undefined;
+      return items;
+    } catch (error) {
+      const floodWait = /FLOOD_WAIT_(\d+)/.exec(error.message);
+      nextAttempt = now() + Math.max(30_000, floodWait ? Number(floodWait[1]) * 1000 : 0);
+      lastError = error;
+      throw error;
+    }
+  }
+
+  return {
+    source: 'Telegram',
+    list() {
+      if (pending) return pending;
+      if (now() < nextAttempt) return lastError ? Promise.reject(lastError) : items;
+      pending = load().finally(() => { pending = undefined; });
+      return pending;
+    },
+    catalogObservedAt: () => loadedAt === undefined ? undefined : new Date(loadedAt).toISOString()
+  };
+}
+
+export function createTelegramMarketplace(config) {
+  let client;
+  let connecting;
+  const loginRequired = () => { throw new Error('Run npm run telegram:login to authorize a Telegram user'); };
+  const catalog = createTelegramCatalog({
+    async call(method, options) {
+      connecting ??= (async () => {
+        await access(config.sessionFile).catch(loginRequired);
+        client = await newClient(config);
+        const user = await client.start({
+          phone: loginRequired, code: loginRequired, password: loginRequired, abortSignal: options.abortSignal
+        });
+        if (user.isBot) throw new Error('Telegram resale requires a user account');
+        return client;
+      })().catch(async error => {
+        await client?.destroy();
+        client = undefined;
+        connecting = undefined;
+        throw error;
+      });
+      return (await connecting).call(method, options);
+    }
+  });
+  return { ...catalog, close: async () => { await client?.destroy(); } };
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  if (!process.stdin.isTTY) throw new Error('Run Telegram login interactively in your own terminal');
+  const config = telegramConfig();
+  process.umask(0o077);
+  await mkdir(dirname(config.sessionFile), { recursive: true, mode: 0o700 });
+  const client = await newClient(config);
+  async function askHidden(prompt) {
+    const silent = new Writable({ write(_chunk, _encoding, done) { done(); } });
+    const readline = createInterface({ input: process.stdin, output: silent, terminal: true });
+    process.stdout.write(prompt);
+    try { return await readline.question(''); }
+    finally { readline.close(); process.stdout.write('\n'); }
+  }
+  try {
+    const user = await client.start({
+      phone: () => askHidden('Номер Telegram: '),
+      code: () => askHidden('Код Telegram: '),
+      password: () => askHidden('Пароль двухэтапной проверки Telegram: ')
+    });
+    if (user.isBot) throw new Error('Sign in as a Telegram user');
+    console.log('Telegram user session saved in the configured local file.');
+  } finally {
+    await client.destroy();
+  }
+}

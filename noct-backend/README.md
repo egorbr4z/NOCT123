@@ -80,6 +80,26 @@ npm start
 
 Идентификаторы заказов сгенерированы случайно и служат ссылками доступа к статусу. API публичного статуса не возвращает Telegram ID получателя. Административные маршруты требуют заголовок `Authorization: Bearer <NOCT_ADMIN_TOKEN>`.
 
+## Живой каталог Telegram без оплаты
+
+Каталог читает официальный вторичный рынок Telegram через MTProto. Создайте приложение для своего аккаунта в [my.telegram.org](https://my.telegram.org/apps), чтобы получить `api_id` и `api_hash`. Для этого режима нужен пользовательский сеанс. Токен бота для чтения перепродаж не подходит. [Метод Telegram](https://core.telegram.org/method/payments.getResaleStarGifts)
+
+Из папки `noct-backend` в Bash:
+
+```bash
+npm ci
+read -rp 'Telegram API ID: ' TELEGRAM_API_ID
+read -rsp 'Telegram API hash: ' TELEGRAM_API_HASH
+printf '\n'
+export TELEGRAM_API_ID TELEGRAM_API_HASH
+npm run telegram:login
+NOCT_CATALOG_SOURCE=telegram npm start
+```
+
+Для входа введите номер, код и, если Telegram запросит, пароль двухэтапной проверки в своём терминале. Сеанс хранится в `data/telegram.session`. Для службы используйте постоянный путь через `TELEGRAM_SESSION_FILE` и запускайте инициализацию под тем же пользователем. Храните хеш и файл сеанса вне Git. Уберите `NOCT_CHECKOUT_DEMO`, `NOCT_TEST_PAYMENTS` и настройки Anore из окружения этого процесса.
+
+`GET /api/v1/checkout/listings` вернёт `source: "Telegram"` и `mode: "catalog"`. Сервер проверяет первые страницы восьми коллекций с наибольшим числом лотов на перепродаже и показывает до 60 найденных лотов с ценой в TON. Лоты только за Stars не показываются. Выборка кэшируется на минуту. Цены и наличие берутся из Telegram, изображения загружаются с CDN Fragment. Доступность картинки зависит от подарка. Оплата и выдача для лотов Telegram отключены.
+
 ## Живой каталог Portals без оплаты
 
 Создайте ключ только для чтения в Portals, в разделе **Partner API** профиля. Запускайте этот режим с `PORTALS_API_KEY`, без `ANORE_*` и переменных деморежима. В Bash из папки `noct-backend`:

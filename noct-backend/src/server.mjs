@@ -14,6 +14,7 @@ import { createCommerce } from './commerce.mjs';
 import { createPortals, uuid } from './providers.mjs';
 import { createAnore } from './anore.mjs';
 import { createDemo } from './demo.mjs';
+import { createTelegramMarketplace, telegramConfig } from './telegram-catalog.mjs';
 
 class HttpError extends Error {
   constructor(status, code) {
@@ -221,14 +222,14 @@ export function createApi({
       if (path === '/api/v1/checkout/listings') {
         const [items, rate] = await Promise.all([
           Promise.resolve().then(() => marketplace.list()).catch(error => {
-            console.warn('Portals catalog:', error.message);
+            console.warn('Marketplace catalog:', error.message);
             return null;
           }), readRate()
         ]);
         if (!items) throw new HttpError(503, 'marketplace_unavailable');
         if (!rate || rate.stale) throw new HttpError(503, 'rate_unavailable');
         return json(response, 200, {
-          source: 'Portals', mode: demo ? 'demo' : commerce ? 'live' : 'catalog',
+          source: marketplace.source ?? 'Portals', mode: demo ? 'demo' : commerce ? 'live' : 'catalog',
           rate, observedAt: marketplace.catalogObservedAt?.() ?? new Date(now()).toISOString(),
           items: items.map(item => ({ ...item, amountRubKopecks: priceRub(item.priceNanoTon, rate.rate) }))
         });
@@ -254,6 +255,7 @@ export function createApi({
         const key = request.headers['idempotency-key'] ?? '';
         if (!/^[A-Za-z0-9_-]{16,128}$/.test(key)) throw new HttpError(400, 'invalid_idempotency_key');
         const [source, slug, extra] = typeof body?.listingId === 'string' ? body.listingId.split(':') : [];
+        if (source === 'telegram' && marketplace?.source === 'Telegram') throw new HttpError(503, 'checkout_unavailable');
         const validFragment = source === 'fragment' && /^[a-z0-9]{1,80}-[1-9][0-9]{0,15}$/.test(slug ?? '');
         const validPortals = source === 'portals' && uuid.test(slug ?? '');
         if (extra !== undefined || !validFragment && !validPortals) throw new HttpError(422, 'invalid_listing_id');
@@ -290,6 +292,7 @@ export function createApi({
     if (timer) clearInterval(timer);
     if (activeWork) activeWork.finally(() => db.close());
     else db.close();
+    marketplace?.close?.().catch(error => console.error('Marketplace shutdown:', error.message));
   });
   return server;
 }
@@ -303,8 +306,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     PORTALS_API_KEY: token, NOCT_ADMIN_TOKEN: adminToken, NOCT_FRONTEND_ORIGIN: frontendOrigin } = process.env;
   const live = [shopIdText, apiKey, webhookSecret, returnUrl, callbackUrl, requestSecret].some(Boolean);
   const catalogOnly = Boolean(token && !live);
+  const telegram = process.env.NOCT_CATALOG_SOURCE === 'telegram';
   const shopId = Number(shopIdText);
-  if ([demo, simulatePayments, live, catalogOnly].filter(Boolean).length > 1) throw new Error('Choose one checkout mode');
+  if ([demo, simulatePayments, live, catalogOnly && !telegram, telegram].filter(Boolean).length > 1) throw new Error('Choose one checkout mode');
   if (live && (!Number.isSafeInteger(shopId) || shopId < 1 || !apiKey || !webhookSecret ||
       !returnUrl?.startsWith('https://') || !callbackUrl?.startsWith('https://') ||
       !token || !adminToken || adminToken.length < 24)) {
@@ -318,7 +322,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     live ? {
       gateway: createAnore({ apiKey, shopId, webhookSecret, requestSecret, returnUrl, callbackUrl }),
       marketplace: createPortals({ token })
-    } : catalogOnly ? { marketplace: createPortals({ token }) } : {};
+    } : telegram ? { marketplace: createTelegramMarketplace(telegramConfig()) } :
+      catalogOnly ? { marketplace: createPortals({ token }) } : {};
   const database = process.env.DATABASE_PATH ?? (demo ? resolve('data/noct-demo.sqlite') :
     simulatePayments ? resolve('data/noct-simulation.sqlite') : live ? resolve('data/noct-anore.sqlite') : undefined);
   const server = createApi({
