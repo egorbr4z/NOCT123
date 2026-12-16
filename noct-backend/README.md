@@ -32,10 +32,9 @@ Invoke-RestMethod 'http://127.0.0.1:3000/api/v1/username-requests' -Method Post 
 
 ## Вход покупателя и бот NOCT
 
-1. Создайте бота магазина в [BotFather](https://t.me/BotFather). В настройках **Login Widget** добавьте HTTPS-адрес витрины и адрес возврата `https://mrvelora.xyz/api/v1/auth/telegram/callback`. Оставьте алгоритм подписи `RS256`. Скопируйте Client ID и Client Secret из настроек входа. [Telegram Login](https://core.telegram.org/bots/telegram-login)
-2. В `noct-backend/.env` укажите `NOCT_PUBLIC_ORIGIN=https://mrvelora.xyz`, `TELEGRAM_LOGIN_CLIENT_ID` и `TELEGRAM_LOGIN_CLIENT_SECRET`. Для бота добавьте `TELEGRAM_BOT_WEBHOOK_SECRET` (например, значение из `openssl rand -hex 32`) и `TELEGRAM_BOT_TOKEN` того же бота. Перезапустите бэкенд.
-3. Из папки `noct-backend` запустите `npm run telegram:bot:setup`. Команда устанавливает webhook на `/api/v1/webhooks/telegram-bot` и регистрирует `/start`, `/account` и `/help` в личных чатах. Внешний HTTPS-адрес должен быть доступен Telegram. Внутренний порт NOCT задаётся отдельно. [Telegram Bot API](https://core.telegram.org/bots/api#setwebhook)
-4. Откройте личный чат с ботом и отправьте `/start`. Перейдите в кабинет, войдите через Telegram, выйдите и войдите повторно.
+1. Создайте бота магазина в [BotFather](https://t.me/BotFather). В настройках **Login Widget** добавьте публичный HTTPS-адрес витрины и адрес возврата. Если сайт открывается по `https://mrvelora.xyz:2053`, адрес возврата будет `https://mrvelora.xyz:2053/api/v1/auth/telegram/callback`. Оставьте алгоритм подписи `RS256`. Скопируйте Client ID и Client Secret из настроек входа. [Telegram Login](https://core.telegram.org/bots/telegram-login)
+2. В `noct-backend/.env` задайте публичный адрес сайта в `NOCT_PUBLIC_ORIGIN`, заполните `TELEGRAM_LOGIN_CLIENT_ID`, `TELEGRAM_LOGIN_CLIENT_SECRET` и `TELEGRAM_BOT_TOKEN` того же бота. Перезапустите бэкенд. Бот начинает получать обновления через `getUpdates`. Запускайте один процесс бэкенда на один токен. [Telegram Bot API](https://core.telegram.org/bots/api#getupdates)
+3. Откройте личный чат с ботом и отправьте `/start`. Перейдите в кабинет, войдите через Telegram, выйдите и войдите повторно. Чтобы добавить `/start`, `/account` и `/help` в меню Telegram, можно запустить `npm run telegram:bot:setup` из папки `noct-backend`.
 
 Витрина вызывает `GET /api/v1/account`. В этом ответе отображается только профиль текущего сеанса. Вход привязывает кабинет к подтверждённому Telegram ID, поэтому смена `@username` обновляет профиль в том же аккаунте. Учётные записи и сеансы хранятся в SQLite. У пользователя магазина и у серверного аккаунта, который читает маркет, независимые авторизации.
 

@@ -17,7 +17,7 @@ import { createDemo } from './demo.mjs';
 import { createTelegramMarketplace, telegramConfig } from './telegram-catalog.mjs';
 import { catalogQuery, createCatalogIndex } from './catalog-index.mjs';
 import { createTelegramAccounts, telegramLoginConfig } from './telegram-login.mjs';
-import { botWebhookPath, createTelegramBot, telegramBotConfig } from './telegram-bot.mjs';
+import { createTelegramBot, telegramBotConfig } from './telegram-bot.mjs';
 
 class HttpError extends Error {
   constructor(status, code) {
@@ -35,14 +35,14 @@ function json(response, status, body) {
   response.end(JSON.stringify(body));
 }
 
-async function readJson(request, verify, limit = 4096) {
+async function readJson(request, verify) {
   const contentType = request.headers['content-type']?.split(';')[0].trim().toLowerCase();
   if (contentType !== 'application/json') throw new HttpError(415, 'expected_json');
   const buffer = [];
   let size = 0;
   for await (const chunk of request.iterator({ destroyOnReturn: false })) {
     size += chunk.length;
-    if (size > limit) throw new HttpError(413, 'body_too_large');
+    if (size > 4096) throw new HttpError(413, 'body_too_large');
     buffer.push(chunk);
   }
   const raw = Buffer.concat(buffer);
@@ -153,7 +153,7 @@ export function createApi({
         }).end(request.method === 'HEAD' ? undefined : html);
         return;
       }
-      const privateRoute = path === '/api/v1/account' || path.startsWith('/api/v1/auth/') || path === botWebhookPath;
+      const privateRoute = path === '/api/v1/account' || path.startsWith('/api/v1/auth/');
       if (frontendOrigin && request.headers.origin === frontendOrigin && !path.includes('/admin/') && !privateRoute) {
         response.setHeader('Access-Control-Allow-Origin', frontendOrigin);
         response.setHeader('Vary', 'Origin');
@@ -178,7 +178,6 @@ export function createApi({
           '/api/v1/auth/telegram/callback': 'GET',
           '/api/v1/auth/logout': 'POST'
         }),
-        ...(bot && { [botWebhookPath]: 'POST' }),
         ...(marketplace && { '/api/v1/checkout/listings': 'GET' }),
         ...(commerce && { '/api/v1/admin/reviews': 'GET' }),
         ...(commerce && gateway.mode === 'anore' && { '/api/v1/webhooks/anore': 'POST' }),
@@ -213,12 +212,6 @@ export function createApi({
         if (request.headers.origin !== accounts.origin) throw new HttpError(403, 'invalid_origin');
         response.setHeader('Set-Cookie', accounts.signOut(request.headers.cookie));
         return json(response, 200, { account: null });
-      }
-      if (path === botWebhookPath) {
-        if (!bot.accepts(request.headers['x-telegram-bot-api-secret-token'])) throw new HttpError(403, 'invalid_bot_secret');
-        const reply = bot.reply(await readJson(request, undefined, 64 * 1024));
-        if (reply) return json(response, 200, reply);
-        return response.writeHead(204, { 'Cache-Control': 'no-store' }).end();
       }
       if (path === '/api/v1/admin/username-requests') return json(response, 200, { items: usernameRequests.all() });
       if (path === '/api/v1/admin/reviews') return json(response, 200, { items: commerce.reviews() });
@@ -345,8 +338,10 @@ export function createApi({
     }
   });
   if (catalogIndex) server.once('listening', () => catalogIndex.start());
+  if (bot) server.once('listening', () => bot.start());
   server.on('close', () => {
     catalogIndex?.stop();
+    void bot?.stop();
     if (timer) clearInterval(timer);
     if (activeWork) activeWork.finally(() => db.close());
     else db.close();

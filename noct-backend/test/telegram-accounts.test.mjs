@@ -6,12 +6,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { createApi } from '../src/server.mjs';
-import { botWebhookPath, registerTelegramBot } from '../src/telegram-bot.mjs';
+import { createTelegramBot, registerTelegramBot, telegramBotConfig } from '../src/telegram-bot.mjs';
 
 const origin = 'https://noct.example';
 const clientId = '123456789';
 const login = { origin, clientId, clientSecret: 'fixture-secret' };
-const botSecret = 'test-secret-abcdef0123456789abcdef0123456789';
+const botToken = clientId + ':' + 'A'.repeat(35);
 const issuer = 'https://oauth.telegram.org';
 const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const jwk = { ...publicKey.export({ format: 'jwk' }), kid: 'fixture-key', alg: 'RS256', use: 'sig' };
@@ -121,36 +121,59 @@ test('Telegram login binds the browser and PKCE, validates the ID token and keep
   assert.deepEqual(renewed, { ...account, name: 'Новое имя', username: 'new_name' });
 });
 
-test('Telegram bot webhook verifies the secret and answers private store commands', async t => {
-  const api = await listen({ database: ':memory:', telegramBot: { origin, secret: botSecret } });
-  t.after(() => api.close());
-  const message = { text: '/start', chat: { id: 39412, type: 'private' }, from: { id: 39412, is_bot: false } };
-  const deliver = (secret, body) => api.call('/webhooks/telegram-bot', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Telegram-Bot-Api-Secret-Token': secret },
-    body: JSON.stringify({ message: body })
+test('Telegram bot polls on port 2053, keeps its pending updates and answers private commands', { timeout: 5000 }, async t => {
+  const configuredOrigin = origin + ':2053';
+  const config = telegramBotConfig({
+    NOCT_PUBLIC_ORIGIN: configuredOrigin,
+    TELEGRAM_BOT_TOKEN: botToken, TELEGRAM_LOGIN_CLIENT_ID: clientId
   });
-  assert.equal((await deliver('bad-secret', message)).status, 403);
-  assert.equal((await deliver(botSecret, { ...message, chat: { id: 39412, type: 'group' } })).status, 204);
-  const { method, chat_id, reply_markup } = await (await deliver(botSecret, message)).json();
-  assert.equal(method, 'sendMessage');
+  const calls = [];
+  let polls = 0;
+  const { promise: polledAgain, resolve: confirmPoll } = Promise.withResolvers();
+  const bot = createTelegramBot(config, async (url, options) => {
+    const method = new URL(url).pathname.split('/').at(-1);
+    calls.push({ method, body: JSON.parse(options.body) });
+    if (method === 'getWebhookInfo') {
+      return Response.json({ ok: true, result: { url: origin + '/api/v1/webhooks/telegram-bot' } });
+    }
+    if (method === 'getUpdates') {
+      if (polls++ > 0) {
+        confirmPoll();
+        return new Promise((_, reject) => {
+          options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true });
+        });
+      }
+      const message = { text: '/start', chat: { id: 39412, type: 'private' }, from: { id: 39412, is_bot: false } };
+      return Response.json({ ok: true, result: [
+        { update_id: 50, message },
+        { update_id: 51, message: { ...message, chat: { id: -20, type: 'group' } } }
+      ] });
+    }
+    return Response.json({ ok: true, result: true });
+  });
+  t.after(() => bot.stop());
+  bot.start();
+  await polledAgain;
+  assert.deepEqual(calls.map(call => call.method), ['getWebhookInfo', 'deleteWebhook', 'getUpdates', 'sendMessage', 'getUpdates']);
+  assert.deepEqual(calls[1].body, { drop_pending_updates: false });
+  assert.deepEqual(calls[2].body, { timeout: 25, allowed_updates: ['message'] });
+  const { chat_id, reply_markup } = calls[3].body;
   assert.equal(chat_id, 39412);
-  assert.deepEqual(reply_markup.inline_keyboard.map(([button]) => button.url), [origin + '/#gifts', origin + '/?account=open']);
+  assert.deepEqual(reply_markup.inline_keyboard.map(([button]) => button.url),
+    [configuredOrigin + '/#gifts', configuredOrigin + '/?account=open']);
+  assert.equal(calls[4].body.offset, 52);
 });
 
-test('bot setup checks the BotFather identity before registering the HTTPS webhook', async () => {
+test('optional bot setup registers the command menu only', async () => {
   const calls = [];
-  const config = { token: clientId + ':' + 'A'.repeat(35), clientId, origin, secret: botSecret };
+  assert.throws(() => telegramBotConfig({ TELEGRAM_BOT_TOKEN: botToken, TELEGRAM_LOGIN_CLIENT_ID: '456' }), /same bot/);
   const fetcher = async (url, options) => {
     const method = new URL(url).pathname.split('/').at(-1);
     calls.push({ method, body: JSON.parse(options.body) });
-    const result = method === 'getMe' ? { id: Number(clientId), is_bot: true, username: 'ExampleNoctBot' } :
-      method === 'getWebhookInfo' ? { url: origin + botWebhookPath } : true;
+    const result = method === 'getMe' ? { id: Number(clientId), is_bot: true, username: 'ExampleNoctBot' } : true;
     return Response.json({ ok: true, result });
   };
-  await assert.rejects(() => registerTelegramBot({ ...config, clientId: '456' }, fetcher), /same bot/);
-  assert.deepEqual(calls.splice(0).map(call => call.method), ['getMe']);
-  assert.equal(await registerTelegramBot(config, fetcher), 'ExampleNoctBot');
-  assert.deepEqual(calls.map(call => call.method), ['getMe', 'setMyCommands', 'setWebhook', 'getWebhookInfo']);
-  assert.deepEqual(calls[2].body, { url: origin + botWebhookPath, secret_token: botSecret, allowed_updates: ['message'] });
+  assert.equal(await registerTelegramBot({ token: botToken }, fetcher), 'ExampleNoctBot');
+  assert.deepEqual(calls.map(call => call.method), ['getMe', 'setMyCommands']);
+  assert.deepEqual(calls[1].body.commands.map(command => command.command), ['start', 'account', 'help']);
 });
