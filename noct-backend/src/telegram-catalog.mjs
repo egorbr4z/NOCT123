@@ -71,11 +71,11 @@ function ownersFor(page) {
 }
 
 function listing(gift, owners) {
-  if (gift._ !== 'starGiftUnique' || gift.burned ||
+  if (gift._ !== 'starGiftUnique' || gift.burned || gift.resaleTonOnly !== true ||
       typeof gift.slug !== 'string' || !/^[a-z0-9]+-[1-9][0-9]*$/i.test(gift.slug) ||
       typeof gift.title !== 'string' || !gift.title.trim() ||
       !Number.isSafeInteger(gift.num) || gift.num < 1) return null;
-  const nanos = gift.resellAmount?.find(amount => amount._ === 'starsTonAmount')?.amount.toString();
+  const nanos = gift.resellAmount?.find(amount => amount._ === 'starsTonAmount')?.amount?.toString();
   if (!/^[1-9][0-9]{0,20}$/.test(nanos ?? '')) return null;
   const nanoton = BigInt(nanos);
   const whole = (nanoton / 1_000_000_000n).toString();
@@ -103,10 +103,14 @@ export function createTelegramCatalog({ call }) {
       const result = await call({ _: 'payments.getResaleStarGifts', giftId, offset, limit: 50 }, rpcOptions());
       if (!Array.isArray(result.gifts)) throw new Error('Unexpected Telegram resale page');
       const owners = ownersFor(result);
-      return {
-        items: result.gifts.map(gift => listing(gift, owners)).filter(Boolean),
-        nextOffset: result.nextOffset || null
-      };
+      const items = [];
+      const excludedIds = [];
+      for (const gift of result.gifts) {
+        const item = listing(gift, owners);
+        if (item) items.push(item);
+        else if (gift._ === 'starGiftUnique' && typeof gift.slug === 'string') excludedIds.push('telegram:' + gift.slug);
+      }
+      return { items, excludedIds, nextOffset: result.nextOffset || null };
     }
   };
 }

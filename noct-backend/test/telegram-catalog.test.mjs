@@ -13,6 +13,7 @@ import { catalogQuery, createCatalogIndex } from '../src/catalog-index.mjs';
 const collection = { _: 'starGift', id: 11n, availabilityResale: 5n };
 const gift = {
   _: 'starGiftUnique', slug: 'InstantRamen-42', title: 'Instant Ramen', num: 42,
+  resaleTonOnly: true,
   ownerId: { _: 'peerUser', userId: 7n },
   availabilityIssued: 350, availabilityTotal: 500,
   attributes: [
@@ -23,7 +24,7 @@ const gift = {
   resellAmount: [{ _: 'starsAmount', amount: 800n }, { _: 'starsTonAmount', amount: 8_125_000_000n }]
 };
 
-test('Telegram catalog keeps TON listings and exposes the upstream cursor', async () => {
+test('Telegram catalog requires an explicit TON-only listing with a positive TON price', async () => {
   const methods = [];
   const catalog = createTelegramCatalog({
     async call(method) {
@@ -32,14 +33,19 @@ test('Telegram catalog keeps TON listings and exposes the upstream cursor', asyn
         collection, { _: 'starGift', id: 77n, availabilityResale: 0n }
       ] };
       return { nextOffset: 'telegram-page-2', users: [{ id: 7n, username: 'test_owner' }], gifts: [
-        gift, { ...gift, slug: 'InstantRamen-43', num: 43, resellAmount: [{ _: 'starsAmount', amount: 800n }] },
-        { ...gift, slug: 'InstantRamen-44', num: 44, burned: true }
+        gift, { ...gift, slug: 'InstantRamen-43', num: 43, resaleTonOnly: false,
+          resellAmount: [{ _: 'starsAmount', amount: 800n }] },
+        { ...gift, slug: 'InstantRamen-44', num: 44, burned: true },
+        { ...gift, slug: 'InstantRamen-45', num: 45, resaleTonOnly: undefined },
+        { ...gift, slug: 'InstantRamen-46', num: 46, resellAmount: [] },
+        { ...gift, slug: 'InstantRamen-47', num: 47, resellAmount: [{ _: 'starsTonAmount', amount: 0n }] }
       ] };
     }
   });
   const [firstCollection] = await catalog.collections();
-  const { items, nextOffset } = await catalog.page(firstCollection, '');
+  const { items, excludedIds, nextOffset } = await catalog.page(firstCollection, '');
   assert.equal(nextOffset, 'telegram-page-2');
+  assert.deepEqual(excludedIds, [43, 44, 45, 46, 47].map(num => 'telegram:InstantRamen-' + num));
   await catalog.page(firstCollection, nextOffset);
   assert.deepEqual(methods, [
     { _: 'payments.getStarGifts', hash: 0 },
@@ -59,6 +65,29 @@ test('Telegram catalog keeps TON listings and exposes the upstream cursor', asyn
     },
     issued: 350, total: 500
   });
+});
+
+test('upgrading the catalog hides old rows until Telegram confirms they are TON-only', async t => {
+  const db = new DatabaseSync(':memory:');
+  createCatalogIndex(db, {});
+  db.exec(`
+    ALTER TABLE telegram_catalog_items DROP COLUMN ton_only;
+    INSERT INTO telegram_catalog_items (id, slug, name_key, serial, collection, scan, payload)
+    VALUES ('telegram:InstantRamen-42', 'instantramen-42', 'instant ramen', 42, '11', 'old', '{}');
+    INSERT INTO telegram_catalog_state VALUES (1, 2000, 1);
+  `);
+  const catalog = createTelegramCatalog({
+    async call(method) { return { gifts: [method._ === 'payments.getStarGifts' ? collection : gift] }; }
+  });
+  const index = createCatalogIndex(db, catalog);
+  t.after(() => { index.stop(); db.close(); });
+  const query = catalogQuery(new URLSearchParams());
+  assert.deepEqual(index.read(query).items, []);
+  assert.equal(index.read(query).waiting, true);
+  index.start();
+  for (let attempt = 0; attempt < 30 && index.read(query).waiting; attempt++) await sleep(5);
+  assert.deepEqual(index.read(query).items.map(item => item.id), ['telegram:InstantRamen-42']);
+  assert.equal(index.read(query).waiting, false);
 });
 
 test('Telegram index serves requests during a flood wait without additional RPCs', async t => {
@@ -161,6 +190,7 @@ test('Telegram resale validates the payment form, receiver and delivery', async 
   let userId = 52;
   let price = 8_125_000_000n;
   let currency = 'TON';
+  let resaleTonOnly = true;
   let sends = 0;
   const resale = createTelegramResale(async method => {
     switch (method._) {
@@ -168,7 +198,7 @@ test('Telegram resale validates the payment form, receiver and delivery', async 
         return { peer: { _: 'peerUser', userId }, users: [{ _: 'user', id: userId, accessHash: 345n }] };
       case 'payments.getUniqueStarGift':
         assert.equal(method.slug, gift.slug);
-        return { gift };
+        return { gift: { ...gift, resaleTonOnly } };
       case 'payments.getPaymentForm':
         assert.deepEqual(method.invoice, { _: 'inputInvoiceStarGiftResale', slug: gift.slug, ton: true,
           toId: { _: 'inputPeerUser', userId: 52, accessHash: 345n } });
@@ -182,6 +212,9 @@ test('Telegram resale validates the payment form, receiver and delivery', async 
         assert.fail('Unexpected Telegram method');
     }
   });
+  resaleTonOnly = false;
+  assert.equal(await resale.lookup(gift.slug), null);
+  resaleTonOnly = true;
   const item = await resale.lookup(gift.slug);
   const recipient = await resale.resolveRecipient('recipient');
   userId++;

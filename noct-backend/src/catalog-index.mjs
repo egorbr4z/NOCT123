@@ -40,7 +40,8 @@ export function createCatalogIndex(db, upstream, { now = Date.now, pageIntervalM
       serial INTEGER NOT NULL,
       collection TEXT NOT NULL,
       scan TEXT NOT NULL,
-      payload TEXT NOT NULL
+      payload TEXT NOT NULL,
+      ton_only INTEGER NOT NULL
     ) STRICT;
     CREATE INDEX IF NOT EXISTS telegram_catalog_name ON telegram_catalog_items(name_key, sequence);
     CREATE INDEX IF NOT EXISTS telegram_catalog_serial ON telegram_catalog_items(serial, sequence);
@@ -52,16 +53,6 @@ export function createCatalogIndex(db, upstream, { now = Date.now, pageIntervalM
       complete INTEGER NOT NULL
     ) STRICT;
   `);
-  const upsert = db.prepare(`INSERT INTO telegram_catalog_items
-    (id, slug, name_key, serial, collection, scan, payload) VALUES (?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT(id) DO UPDATE SET slug=excluded.slug, name_key=excluded.name_key, serial=excluded.serial,
-      collection=excluded.collection, scan=excluded.scan, payload=excluded.payload`);
-  const removeMissing = db.prepare('DELETE FROM telegram_catalog_items WHERE collection = ? AND scan <> ?');
-  const removeCollections = db.prepare(`DELETE FROM telegram_catalog_items WHERE collection <> ''
-    AND collection NOT IN (SELECT value FROM json_each(?))`);
-  const state = db.prepare('SELECT observed_at, complete FROM telegram_catalog_state WHERE slot = 1');
-  const observe = db.prepare(`INSERT INTO telegram_catalog_state VALUES (1, ?, ?)
-    ON CONFLICT(slot) DO UPDATE SET observed_at=excluded.observed_at, complete=max(complete, excluded.complete)`);
 
   function transact(work) {
     db.exec('BEGIN IMMEDIATE');
@@ -69,19 +60,30 @@ export function createCatalogIndex(db, upstream, { now = Date.now, pageIntervalM
     catch (error) { db.exec('ROLLBACK'); throw error; }
   }
 
+  transact(() => {
+    if (db.prepare("SELECT 1 FROM pragma_table_info('telegram_catalog_items') WHERE name = 'ton_only'").get()) return;
+    db.exec(`
+      ALTER TABLE telegram_catalog_items ADD COLUMN ton_only INTEGER NOT NULL DEFAULT 0;
+      DELETE FROM telegram_catalog_state WHERE slot = 1;
+    `);
+  });
+
+  const upsert = db.prepare(`INSERT INTO telegram_catalog_items
+    (id, slug, name_key, serial, collection, scan, payload, ton_only) VALUES (?, ?, ?, ?, ?, ?, ?, 1)
+    ON CONFLICT(id) DO UPDATE SET slug=excluded.slug, name_key=excluded.name_key, serial=excluded.serial,
+      collection=excluded.collection, scan=excluded.scan, payload=excluded.payload, ton_only=excluded.ton_only`);
+  const removeMissing = db.prepare('DELETE FROM telegram_catalog_items WHERE collection = ? AND scan <> ?');
+  const hideItem = db.prepare('UPDATE telegram_catalog_items SET ton_only = 0 WHERE id = ? AND ton_only = 1');
+  const removeCollections = db.prepare(`DELETE FROM telegram_catalog_items WHERE collection <> ''
+    AND collection NOT IN (SELECT value FROM json_each(?))`);
+  const state = db.prepare('SELECT observed_at, complete FROM telegram_catalog_state WHERE slot = 1');
+  const observe = db.prepare(`INSERT INTO telegram_catalog_state VALUES (1, ?, ?)
+    ON CONFLICT(slot) DO UPDATE SET observed_at=excluded.observed_at, complete=max(complete, excluded.complete)`);
+
   function save(items, collection, scan) {
     for (const item of items) {
       upsert.run(item.id, item.sourceId, normalize(item.name), item.serial, collection, scan, JSON.stringify(item));
     }
-  }
-
-  const hasLegacy = db.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'telegram_catalog_snapshot'").get();
-  if (!state.get() && hasLegacy) {
-    const snapshot = db.prepare('SELECT payload, observed_at FROM telegram_catalog_snapshot WHERE slot = 1').get();
-    if (snapshot) transact(() => {
-      save(JSON.parse(snapshot.payload), '', '');
-      observe.run(Date.parse(snapshot.observed_at), 0);
-    });
   }
 
   let queue;
@@ -102,7 +104,7 @@ export function createCatalogIndex(db, upstream, { now = Date.now, pageIntervalM
       }
       const current = queue[0];
       if (current) {
-        const { items, nextOffset } = await upstream.page(current.id, current.offset);
+        const { items, excludedIds = [], nextOffset } = await upstream.page(current.id, current.offset);
         if (!running) return;
         if (nextOffset && (current.offset === nextOffset || current.seen.has(nextOffset))) {
           // Start a fresh scan later. The cursor repeated, so this collection is incomplete.
@@ -111,6 +113,7 @@ export function createCatalogIndex(db, upstream, { now = Date.now, pageIntervalM
         }
         transact(() => {
           save(items, current.id.toString(), scan);
+          for (const id of excludedIds) hideItem.run(id);
           if (!nextOffset) removeMissing.run(current.id.toString(), scan);
           observe.run(now(), 0);
         });
@@ -151,7 +154,7 @@ export function createCatalogIndex(db, upstream, { now = Date.now, pageIntervalM
     },
     read({ sort, cursor, query, slugs }) {
       const column = sortColumns.get(sort);
-      const clauses = [];
+      const clauses = ['ton_only = 1'];
       const args = [];
       if (cursor) {
         if (sort === 'featured') {
@@ -171,7 +174,7 @@ export function createCatalogIndex(db, upstream, { now = Date.now, pageIntervalM
         args.push(JSON.stringify(slugs));
       }
       const rows = db.prepare(`SELECT sequence, ${column} AS sort_key, payload FROM telegram_catalog_items
-        ${clauses.length ? 'WHERE ' + clauses.join(' AND ') : ''}
+        WHERE ${clauses.join(' AND ')}
         ORDER BY ${column}, sequence LIMIT ?`).all(...args, pageSize + 1);
       const metadata = state.get();
       const more = rows.length > pageSize;
