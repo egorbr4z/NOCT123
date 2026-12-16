@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#090a0d">
+  <meta name="description" content="NFT-подарки Telegram за рубли и подбор коллекционных юзернеймов.">
+  <title>NOCT — NFT-подарки за рубли</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='9' fill='%232c57a5'/%3E%3Cpath d='M20 5c1 10 5 14 15 15-10 1-14 5-15 15-1-10-5-14-15-15C15 19 19 15 20 5Z' fill='%23e4edff'/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="header">
+    <div class="wrap header-inner">
+      <a class="brand" href="#top" aria-label="NOCT, главная"><span class="mark" data-icon="star"></span>NOCT</a>
+      <nav class="navigation" aria-label="Разделы магазина">
+        <a href="#gifts" class="nav-gifts">NFT-подарки</a>
+        <a href="#usernames" class="nav-names">Юзернеймы</a>
+      </nav>
+      <div class="header-actions">
+        <button class="exchange" id="exchange" type="button" aria-label="Курс Toncoin"><span class="coin" data-icon="ton"></span><span id="quote">TON / ₽</span><i class="quote-state" id="quote-state"></i></button>
+        <button class="icon-button saved-toggle" id="saved-toggle" type="button" aria-label="Избранное" aria-pressed="false"><span data-icon="heart"></span></button>
+      </div>
+    </div>
+  </header>
+  <main id="top">
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="wrap hero-inner">
+        <div class="hero-copy" data-scroll>
+          <div class="eyebrow hero-label"><span data-icon="telegram"></span> Коллекции Telegram</div>
+          <h1 id="hero-title"><span>NFT-подарки</span><em>за рубли</em></h1>
+          <p>Выбирай подарок для себя или друзей. Оплата прямо на сайте, без покупки криптовалюты.</p>
+          <div class="actions">
+            <a class="button primary" href="#gifts"><span data-icon="gift"></span> Выбрать подарок</a>
+            <a class="button secondary" href="#usernames"><span data-icon="at"></span> Юзернеймы</a>
+          </div>
+        </div>
+        <div class="showcase" aria-label="Избранные коллекции" role="region">
+          <div class="deck"></div>
+          <div class="player">
+            <div class="slides"></div>
+            <button type="button" class="playback" aria-label="Приостановить показ"></button>
+          </div>
+        </div>
+      </div>
+      <div class="hero-index wrap" aria-hidden="true"><div class="hero-rule"></div></div>
+    </section>
+
+    <section class="catalog wrap" id="gifts" aria-labelledby="gift-title">
+      <div class="section-head" data-scroll>
+        <div>
+          <h2 id="gift-title">Каталог подарков</h2>
+          <p id="catalog-note" role="status">Загружаем подарки…</p>
+        </div>
+        <button class="button secondary small all-button" id="show-all" type="button"><span data-icon="grid"></span> Все подарки</button>
+      </div>
+      <div class="toolbar" data-scroll>
+        <div class="catalog-controls">
+          <label class="search"><span data-icon="search"></span><input id="search" type="search" placeholder="Поиск подарков" aria-label="Поиск подарков"></label>
+          <label class="sort"><span data-icon="sort"></span><select id="sort" aria-label="Сортировка"><option value="featured">Подборка</option><option value="name">По названию</option><option value="serial">По номеру</option></select><span class="chevron" data-icon="chevron"></span></label>
+        </div>
+      </div>
+      <div id="catalog-results">
+        <div class="gift-grid" id="gift-grid"></div>
+        <p class="empty" id="empty" hidden></p>
+      </div>
+    </section>
+
+    <section class="wrap usernames" id="usernames" aria-labelledby="name-title">
+      <div class="username-panel" data-scroll>
+        <div class="username-copy">
+          <div class="eyebrow"><span data-icon="at"></span> Коллекционные имена</div>
+          <h2 id="name-title">NFT-юзернеймы</h2>
+          <p>Выбери коллекционное имя для профиля или канала и проверь его на Fragment.</p>
+          <button class="button secondary" id="request-name" type="button">Подобрать юзернейм</button>
+        </div>
+        <div class="name-art" aria-hidden="true">
+          <div class="name-card"><span data-icon="at"></span>nocturne<span class="name-diamond" data-icon="ton"></span></div>
+          <div class="name-card"><span data-icon="at"></span>afterglow<span class="name-diamond" data-icon="ton"></span></div>
+        </div>
+      </div>
+    </section>
+  </main>
+  <footer class="footer">
+    <div class="wrap footer-inner">
+      <a class="brand" href="#top" aria-label="NOCT, наверх"><span class="mark" data-icon="star"></span>NOCT</a>
+      <a href="#gifts" id="last-order" hidden>Последний заказ</a>
+      <nav aria-label="Разделы в подвале"><a href="#gifts">NFT-подарки</a><a href="#usernames">Юзернеймы</a></nav>
+    </div>
+  </footer>
+
+  <dialog id="modal" aria-labelledby="modal-title">
+    <div class="modal-frame">
+      <button class="icon-button close-modal" id="close-modal" type="button" aria-label="Закрыть"><span data-icon="close"></span></button>
+      <div id="modal-content"></div>
+    </div>
+  </dialog>
+  <div class="toast" id="toast" role="status"></div>
+</body>
+</html>

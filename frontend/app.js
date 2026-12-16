@@ -1,0 +1,611 @@
+const icons = {
+  pause: '<path d="M8 5v14M16 5v14" stroke-width="3"/>',
+  play: '<path d="M7 4v16l13-8Z" fill="currentColor" stroke="none"/>',
+  star: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 1C13.1 8.3 15.7 10.9 23 12c-7.3 1.1-9.9 3.7-11 11C10.9 15.7 8.3 13.1 1 12 8.3 10.9 10.9 8.3 12 1Z"/></svg>',
+  gift: '<rect x="3" y="8" width="18" height="4" rx="1"/><path d="M5 12v8h14v-8M12 8v12M12 8c-6 0-7-2-5.5-3.5S11 4 12 8c1-4 4-5 5.5-3.5S18 8 12 8Z"/>',
+  at: '<circle cx="11" cy="12" r="3"/><path d="M14 9v5a2 2 0 0 0 4 0v-2a7 7 0 1 0-4 6.3"/>',
+  ton: '<path d="M5 6h14a1 1 0 0 1 .9 1.5L12 20 4.1 7.5A1 1 0 0 1 5 6Zm7 0v14"/>',
+  heart: '<path d="M20.8 8.8c0 3.9-8.8 9.5-8.8 9.5S3.2 12.7 3.2 8.8a4.5 4.5 0 0 1 8.8-1 4.5 4.5 0 0 1 8.8 1Z"/>',
+  grid: '<rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/>',
+  search: '<circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/>',
+  sort: '<path d="M4 6h16M7 12h10m-7 6h4"/>',
+  chevron: '<path d="m7 10 5 5 5-5"/>',
+  close: '<path d="m6 6 12 12M18 6 6 18"/>',
+  telegram: '<path d="m3 11 17-6-4 14-5-4-3 3v-6l8-5-10 6z" fill="currentColor" stroke="none"/>'
+};
+
+const icon = name => icons[name].startsWith('<svg') ? icons[name] :
+  `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${icons[name]}</svg>`;
+const symbol = name => `<span aria-hidden="true" data-icon="${name}">${icon(name)}</span>`;
+document.querySelectorAll('[data-icon]').forEach(element => {
+  element.innerHTML = icon(element.dataset.icon);
+  element.setAttribute('aria-hidden', 'true');
+});
+const gifts = [
+  { slug: 'plushpepe-239', name: 'Plush Pepe', serial: 239, category: 'characters' },
+  { slug: 'lolpop-12548', name: 'Lol Pop', serial: 12548, category: 'treats' },
+  { slug: 'durovscap-96', name: 'Durov’s Cap', serial: 96, category: 'accessories' },
+  { slug: 'diamondring-5087', name: 'Diamond Ring', serial: 5087, category: 'accessories' },
+  { slug: 'preciouspeach-1', name: 'Precious Peach', serial: 1, category: 'treats' },
+  { slug: 'santahat-12686', name: 'Santa Hat', serial: 12686, category: 'accessories' },
+  { slug: 'snoopdogg-301', name: 'Snoop Dogg', serial: 301, category: 'characters' },
+  { slug: 'snakebox-175486', name: 'Snake Box', serial: 175486, category: 'characters' }
+];
+const $ = selector => document.querySelector(selector);
+const grid = $('#gift-grid');
+const catalogResults = $('#catalog-results');
+const search = $('#search');
+const sort = $('#sort');
+const empty = $('#empty');
+const savedToggle = $('#saved-toggle');
+const showAll = $('#show-all');
+const modal = $('#modal');
+const modalContent = $('#modal-content');
+const modalFrame = $('.modal-frame');
+const header = $('.header');
+const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+const formatRate = new Intl.NumberFormat('ru-RU', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
+const sorters = {
+  name: (a, b) => a.name.localeCompare(b.name),
+  serial: (a, b) => a.serial - b.serial
+};
+const officialArtwork = slug => `assets/${slug}.webp`;
+let shopGifts = [];
+let showAllGifts = false;
+let savedOnly = false;
+let catalogRevision = 0;
+let closingModal = false;
+let scrollFrame = 0;
+let quote;
+let quoteLoading = true;
+let toastTimer;
+let favoriteSlugs = new Set();
+try {
+  const saved = JSON.parse(localStorage.getItem('noct:favorites') || '[]');
+  if (Array.isArray(saved)) favoriteSlugs = new Set(saved);
+} catch {}
+
+const animations = new WeakMap();
+async function fade(element, opacity, duration) {
+  const start = Number(getComputedStyle(element).opacity);
+  animations.get(element)?.cancel();
+  if (reducedMotion.matches || start === opacity) {
+    element.style.opacity = String(opacity);
+    return;
+  }
+  const animation = element.animate([{ opacity: start }, { opacity }], { duration, fill: 'both', easing: 'ease-in-out' });
+  animations.set(element, animation);
+  try { await animation.finished; } catch { return; }
+  element.style.opacity = String(opacity);
+  animations.delete(element);
+  animation.cancel();
+}
+
+const clamp = value => Math.max(0, Math.min(1, value));
+const showcase = $('.showcase');
+const deck = $('.deck');
+const slides = $('.slides');
+const playback = $('.playback');
+const giftsSection = $('#gifts');
+const namesSection = $('#usernames');
+const navigation = [...document.querySelectorAll('.navigation a')];
+const selection = [gifts[2], gifts[4], gifts[0], gifts[3], gifts[1]];
+let featured = 0;
+let paused = reducedMotion.matches;
+let pointerStart;
+
+selection.forEach((gift, index) => {
+  const card = document.createElement('button');
+  card.className = 'collectible';
+  card.type = 'button';
+  card.innerHTML = `<img src="${officialArtwork(gift.slug)}" alt="">
+    <span class="caption">${gift.name}<small>#${gift.serial}</small></span>`;
+  card.addEventListener('click', () => {
+    if (featured === index) openGift(gift);
+    else selectGift(index);
+  });
+  deck.append(card);
+  const marker = document.createElement('button');
+  marker.type = 'button';
+  marker.setAttribute('aria-label', `Показать ${gift.name}`);
+  marker.innerHTML = '<i></i>';
+  marker.addEventListener('click', () => selectGift(index));
+  slides.append(marker);
+});
+
+function selectGift(index) {
+  featured = (index + selection.length) % selection.length;
+  selection.forEach((gift, i) => {
+    const distance = (i - featured + selection.length) % selection.length;
+    const slot = ['front', 'right', 'back', 'back', 'left'][distance];
+    const card = deck.children[i];
+    card.dataset.slot = slot;
+    card.inert = slot === 'back';
+    card.setAttribute('aria-label', `${distance ? 'Показать' : 'Открыть'} ${gift.name} №${gift.serial}`);
+    slides.children[i].setAttribute('aria-current', String(i === featured));
+  });
+}
+
+function updatePlayback() {
+  const hold = paused || document.hidden || modal.open;
+  showcase.style.setProperty('--running', hold ? 'paused' : 'running');
+  showcase.classList.toggle('paused', paused);
+}
+
+async function setPaused(value, animate = true) {
+  paused = value;
+  updatePlayback();
+  playback.setAttribute('aria-label', paused ? 'Запустить показ' : 'Приостановить показ');
+  if (animate) await fade(playback, 0, 170);
+  playback.innerHTML = symbol(paused ? 'play' : 'pause');
+  if (animate) await fade(playback, 1, 230);
+}
+
+playback.addEventListener('click', () => setPaused(!paused));
+slides.addEventListener('animationend', event => {
+  if (event.animationName === 'fill-track' && !paused) selectGift(featured + 1);
+});
+deck.addEventListener('pointermove', event => {
+  if (reducedMotion.matches || event.pointerType !== 'mouse') return;
+  const box = showcase.getBoundingClientRect();
+  deck.style.setProperty('--yaw', `${((event.clientX - box.left) / box.width - .5) * 18}deg`);
+  deck.style.setProperty('--pitch', `${(.5 - (event.clientY - box.top) / box.height) * 14}deg`);
+});
+deck.addEventListener('pointerleave', () => {
+  deck.style.removeProperty('--pitch');
+  deck.style.removeProperty('--yaw');
+});
+deck.addEventListener('touchstart', event => {
+  pointerStart = event.touches[0];
+}, { passive: true });
+deck.addEventListener('touchend', event => {
+  if (!pointerStart) return;
+  const dx = event.changedTouches[0].clientX - pointerStart.clientX;
+  const dy = event.changedTouches[0].clientY - pointerStart.clientY;
+  if (Math.abs(dx) > Math.max(40, Math.abs(dy))) {
+    if (event.cancelable) event.preventDefault();
+    selectGift(featured - Math.sign(dx));
+  }
+  pointerStart = undefined;
+});
+document.addEventListener('visibilitychange', updatePlayback);
+modal.addEventListener('close', updatePlayback);
+reducedMotion.addEventListener('change', () => setPaused(reducedMotion.matches, false));
+selectGift(0);
+setPaused(paused, false);
+
+function updateScrollEffects() {
+  scrollFrame = 0;
+  const height = window.innerHeight;
+  const headerBottom = header.getBoundingClientRect().bottom;
+  const nearEnd = window.scrollY + height >= document.documentElement.scrollHeight - 3;
+  const activeSection = namesSection.getBoundingClientRect().top < height * .48 || (nearEnd && window.scrollY > 0)
+    ? '#usernames' : giftsSection.getBoundingClientRect().top < height * .4 ? '#gifts' : '';
+  for (const link of navigation) {
+    if (link.hash === activeSection) link.setAttribute('aria-current', 'location');
+    else link.removeAttribute('aria-current');
+  }
+  if (reducedMotion.matches) {
+    showcase.style.removeProperty('opacity');
+    showcase.style.removeProperty('translate');
+    showcase.style.removeProperty('--spread');
+    return;
+  }
+  const elements = [...document.querySelectorAll('[data-scroll]')];
+  const bounds = elements.map(element => element.getBoundingClientRect());
+  const heroHeight = showcase.offsetHeight || 400;
+  const collapse = clamp((headerBottom - showcase.offsetTop + window.scrollY + 45) / (heroHeight * .95));
+  showcase.style.setProperty('--spread', (1 - collapse * .94).toFixed(3));
+  showcase.style.opacity = String(1 - collapse ** 2);
+  showcase.style.translate = `0 ${collapse * 45}px`;
+  elements.forEach((element, index) => {
+    const box = bounds[index];
+    const offset = parseFloat(element.style.getPropertyValue('--scroll-offset')) || 0;
+    const exit = clamp((box.bottom - offset - headerBottom - 16) / Math.min(330, box.height * .92 + 20));
+    const enter = clamp((height - box.top + offset - 6) / Math.min(235, height * .29, box.height + 75));
+    const progress = Math.min(enter, exit);
+    element.style.setProperty('--scroll-opacity', (progress * progress * (3 - 2 * progress)).toFixed(3));
+    element.style.setProperty('--scroll-offset', `${((1 - enter) * 48 - (1 - exit) * 36).toFixed(1)}px`);
+  });
+}
+
+function scheduleScrollEffects() {
+  if (!scrollFrame) scrollFrame = requestAnimationFrame(updateScrollEffects);
+}
+
+function picture(gift, extraClass = '') {
+  const image = gift.imageUrl ? safeHttps(gift.imageUrl) : officialArtwork(gift.slug);
+  return `<span class="gift-picture ${extraClass}">
+    <span class="gift-placeholder" ${image ? 'hidden' : ''}>${symbol('gift')}<span>Изображение недоступно</span></span>
+    ${image ? `<img src="${escapeHtml(image)}" alt="" decoding="async">` : ''}
+  </span>`;
+}
+
+function handleArtwork(container) {
+  for (const img of container.querySelectorAll('img')) {
+    img.addEventListener('error', () => {
+      img.hidden = true;
+      img.previousElementSibling.hidden = false;
+    }, { once: true });
+  }
+}
+
+async function renderGifts(animate = true) {
+  const revision = ++catalogRevision;
+  const query = search.value.trim().toLowerCase().replace(/^#/, '');
+  const inDefaultView = !savedOnly && !query && sort.value === 'featured';
+  savedToggle.setAttribute('aria-pressed', String(savedOnly));
+  showAll.lastChild.textContent = showAllGifts && inDefaultView ? ' Подборка' : ' Все подарки';
+  if (animate) {
+    await fade(catalogResults, 0, 210);
+    if (revision !== catalogRevision) return;
+  } else {
+    animations.get(catalogResults)?.cancel();
+    catalogResults.style.opacity = '1';
+  }
+  const filtered = shopGifts.filter(gift => {
+    const label = `${gift.name} ${gift.serial}`.toLowerCase().replace('’', "'");
+    return (!savedOnly || favoriteSlugs.has(gift.slug)) && label.includes(query.replace('’', "'"));
+  });
+  if (sorters[sort.value]) filtered.sort(sorters[sort.value]);
+  const visible = showAllGifts || !inDefaultView ? filtered : filtered.slice(0, 4);
+  grid.innerHTML = visible.map((gift, index) => `<article class="gift-card" data-scroll style="--delay:${index % 4 * 65}ms">
+    <button class="gift-open" type="button" data-open-gift="${gift.slug}" aria-label="Открыть ${escapeHtml(gift.name)} №${gift.serial}">
+      ${picture(gift)}
+      <span class="gift-info"><span class="gift-name">${escapeHtml(gift.name)}</span><span class="gift-serial">#${gift.serial}</span>
+      ${Number.isSafeInteger(gift.amountRubKopecks) ? `<strong class="listing-price">${money(gift.amountRubKopecks)}</strong>` : ''}</span>
+    </button>
+    <button class="icon-button favorite" type="button" aria-label="Избранное: ${escapeHtml(gift.name)}" aria-pressed="${favoriteSlugs.has(gift.slug)}" data-favorite="${gift.slug}">${symbol('heart')}</button>
+  </article>`).join('');
+  handleArtwork(grid);
+  empty.hidden = visible.length > 0 || !shopGifts.length;
+  empty.textContent = savedOnly && !favoriteSlugs.size ? 'Здесь появятся подарки, отмеченные сердцем.' : 'Подарки по этим условиям не найдены.';
+  scheduleScrollEffects();
+  if (animate) await fade(catalogResults, 1, 320);
+}
+
+function toast(text) {
+  const element = $('#toast');
+  element.textContent = text;
+  element.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => element.classList.remove('show'), 2600);
+}
+
+async function openModal(html) {
+  if (closingModal) return;
+  const replacing = modal.open;
+  if (replacing) await fade(modalContent, 0, 190);
+  if (closingModal) return;
+  modalContent.innerHTML = html;
+  handleArtwork(modalContent);
+  if (replacing) {
+    await fade(modalContent, 1, 290);
+  } else {
+    modalContent.style.opacity = '';
+    modalFrame.style.opacity = '0';
+    modal.showModal();
+    updatePlayback();
+    await fade(modalFrame, 1, 200);
+  }
+}
+
+async function closeModal() {
+  if (closingModal || !modal.open) return;
+  closingModal = true;
+  await fade(modalFrame, 0, 210);
+  modal.close();
+  closingModal = false;
+}
+
+function openGift(gift) {
+  if (gift.checkout) return openCheckout(gift);
+  const marketUrl = safeHttps(gift.marketUrl) || `https://t.me/nft/${gift.slug}`;
+  openModal(`${picture(gift, 'modal-picture')}
+    <h2 id="modal-title">${escapeHtml(gift.name)} #${gift.serial}</h2>
+    <p>${Number.isSafeInteger(gift.amountRubKopecks) ? `Ориентир ${money(gift.amountRubKopecks)}` : 'Подарок из коллекции Telegram.'}</p>
+    <div class="modal-links">
+      <a class="button secondary" href="${escapeHtml(marketUrl)}" rel="noreferrer" target="_blank">Открыть подарок</a>
+    </div>`);
+}
+
+grid.addEventListener('click', event => {
+  const favorite = event.target.closest('[data-favorite]');
+  if (favorite) {
+    const id = favorite.dataset.favorite;
+    if (favoriteSlugs.has(id)) favoriteSlugs.delete(id);
+    else favoriteSlugs.add(id);
+    try { localStorage.setItem('noct:favorites', JSON.stringify([...favoriteSlugs])); } catch {}
+    favorite.setAttribute('aria-pressed', String(favoriteSlugs.has(id)));
+    if (savedOnly) renderGifts();
+    toast(favoriteSlugs.has(id) ? 'Подарок в избранном' : 'Подарок убран из избранного');
+    return;
+  }
+  const target = event.target.closest('[data-open-gift]');
+  if (target) {
+    const gift = shopGifts.find(item => item.slug === target.dataset.openGift);
+    if (gift) openGift(gift);
+  }
+});
+
+search.addEventListener('input', () => renderGifts());
+sort.addEventListener('change', () => renderGifts());
+showAll.addEventListener('click', () => {
+  showAllGifts = !(showAllGifts && !savedOnly && !search.value && sort.value === 'featured');
+  savedOnly = false;
+  search.value = '';
+  sort.value = 'featured';
+  renderGifts();
+});
+savedToggle.addEventListener('click', () => {
+  savedOnly = !savedOnly;
+  search.value = '';
+  sort.value = 'featured';
+  renderGifts();
+  $('#gifts').scrollIntoView();
+});
+
+$('#close-modal').addEventListener('click', closeModal);
+modal.addEventListener('close', () => clearTimeout(orderPoll));
+modal.addEventListener('click', event => { if (event.target === modal) closeModal(); });
+modal.addEventListener('cancel', event => {
+  event.preventDefault();
+  closeModal();
+});
+$('#request-name').addEventListener('click', async () => {
+  await openModal(`<h2 id="modal-title">Подбор юзернейма</h2>
+    <p>Укажи желаемое имя и контакт в Telegram.</p>
+    <form id="username-form">
+      <label>Желаемый @юзернейм<input name="username" placeholder="@username" required maxlength="33" autocapitalize="off" spellcheck="false"></label>
+      <label>Твой контакт в Telegram<input name="telegramContact" placeholder="@contact" required maxlength="33"></label>
+      <p class="form-feedback" role="status"></p>
+      <button class="button primary" type="submit">Отправить заявку</button>
+    </form>`);
+});
+modalContent.addEventListener('submit', async event => {
+  event.preventDefault();
+  const form = event.target;
+  if (form.id === 'checkout-form') return submitCheckout(form);
+  if (form.id !== 'username-form') return;
+  const button = form.querySelector('button');
+  const feedback = form.querySelector('.form-feedback');
+  button.disabled = true;
+  try {
+    const data = await api('/username-requests', {
+      username: form.elements.username.value,
+      telegramContact: form.elements.telegramContact.value
+    });
+    if (form.isConnected && modal.open) await openModal(`<h2 id="modal-title">Заявка отправлена</h2>
+      <p>Подбор @${escapeHtml(data.username)} принят. Номер заявки <code>${escapeHtml(data.id)}</code>.</p>`);
+  } catch (error) {
+    feedback.textContent = messages[error.code] ?? 'Не удалось отправить заявку. Попробуй ещё раз.';
+    button.disabled = false;
+  }
+});
+
+const refreshInterval = 120000;
+const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+const rubles = new Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'RUB' });
+const money = kopecks => rubles.format(kopecks / 100);
+const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+const escapeHtml = value => String(value).replace(/[&<>"']/g, char => entities[char]);
+const safeHttps = value => typeof value === 'string' && value.startsWith('https://') ? value : '';
+const messages = {
+  invalid_username: 'Проверь написание желаемого юзернейма.',
+  invalid_telegram_contact: 'Проверь контакт в Telegram.',
+  invalid_recipient: 'Укажи числовой Telegram ID получателя.',
+  portals_recipient_unavailable: 'Получатель должен быть зарегистрирован в Portals.',
+  listing_unavailable: 'Подарок больше недоступен. Обнови каталог и выбери другой.',
+  order_expired: 'Срок цены истёк. Обнови каталог и создай новый заказ.',
+  price_changed: 'Цена изменилась. Обнови каталог и подтверди новую сумму.',
+  marketplace_unavailable: 'Площадка временно недоступна.',
+  rate_unavailable: 'Свежий курс пока недоступен.',
+  payment_provider_unavailable: 'Платёжный сервис временно недоступен. Проверь статус заказа перед повтором.'
+};
+const states = {
+  quoted: 'Заказ создан', expired: 'Срок заказа истёк',
+  payment_starting: 'Создаём платёж', payment_pending: 'Ожидаем оплату',
+  payment_canceled: 'Платёж отменён', paid: 'Платёж подтверждён',
+  queued: 'Платёж подтверждён. Готовим подарок', purchasing: 'Закупаем подарок',
+  purchased: 'Подарок куплен', sending: 'Отправляем подарок',
+  delivering: 'Ожидаем подтверждение доставки', delivered: 'Подарок доставлен',
+  needs_review: 'Заказ на ручной проверке', refund_starting: 'Оформляем возврат',
+  refund_pending: 'Ожидаем возврат', refunded: 'Деньги возвращены'
+};
+let orderPoll;
+let lastOrderId;
+try { lastOrderId = localStorage.getItem('noct:last-order'); } catch {}
+
+async function api(path, body, key) {
+  if (location.protocol === 'file:') throw new Error('Open the storefront from the API server');
+  const response = await fetch('/api/v1' + path, {
+    ...(body !== undefined && { method: 'POST', body: JSON.stringify(body), headers: {
+      'Content-Type': 'application/json', ...(key && { 'Idempotency-Key': key })
+    } }),
+    signal: AbortSignal.timeout(24000)
+  });
+  const data = await response.json();
+  if (!response.ok) throw Object.assign(new Error(data.error), { code: data.error, status: response.status, data });
+  return data;
+}
+
+async function loadCatalog() {
+  const note = $('#catalog-note');
+  $('#show-all').hidden = true;
+  try {
+    let response;
+    try { response = await api('/checkout/listings'); }
+    catch (error) {
+      if (error.status !== 404) throw error;
+      response = await api('/listings');
+    }
+    const checkout = Boolean(response.mode);
+    shopGifts = response.items.map(item => ({
+      ...item, checkout, slug: checkout ? item.sourceId : item.slug,
+      amountRubKopecks: item.amountRubKopecks ?? item.estimatedPriceRubKopecks
+    })).filter(item => /^[a-z0-9-]+$/.test(item.slug) && Number.isSafeInteger(item.serial) && typeof item.name === 'string');
+    note.textContent = !shopGifts.length ? 'Пока нет доступных подарков.' :
+      response.mode === 'demo' ? 'Деморежим. Покупки и доставка тестовые.' :
+        checkout ? '' : 'Лоты Fragment. Рублёвые цены справочные.';
+  } catch (error) {
+    note.textContent = location.protocol === 'file:' ? 'Для оформления открой витрину через запущенный сервер NOCT.' :
+      messages[error.code] ?? 'Каталог временно недоступен.';
+    if (location.protocol === 'file:') {
+      shopGifts = gifts;
+      const link = document.createElement('a');
+      link.href = 'http://127.0.0.1:3000/';
+      link.textContent = ' Открыть локальную витрину';
+      note.append(link);
+    }
+  }
+  $('#show-all').hidden = shopGifts.length <= 4;
+  await renderGifts(false);
+}
+
+let draft;
+function openCheckout(gift) {
+  draft = { gift, key: crypto.randomUUID(), priceNanoTon: gift.priceNanoTon, amount: gift.amountRubKopecks };
+  return openModal(`<h2 id="modal-title">${escapeHtml(gift.name)} #${gift.serial}</h2>
+    <p class="checkout-total" data-total>${money(draft.amount)}</p>
+    <form id="checkout-form">
+      <label>Telegram ID получателя<input name="recipient" inputmode="numeric" pattern="[0-9]+" maxlength="16" required></label>
+      <p class="form-feedback" role="status"></p>
+      <button class="button primary" type="submit">Оформить заказ</button>
+    </form>`);
+}
+
+async function submitCheckout(form) {
+  const current = draft;
+  const button = form.querySelector('button');
+  const feedback = form.querySelector('.form-feedback');
+  const recipient = Number(form.elements.recipient.value);
+  if (current.recipient !== undefined && current.recipient !== recipient) current.key = crypto.randomUUID();
+  current.recipient = recipient;
+  button.disabled = true;
+  try {
+    const order = await api('/orders', { listingId: current.gift.id, recipientTelegramId: recipient,
+      expectedPriceNanoTon: current.priceNanoTon, expectedAmountRubKopecks: current.amount }, current.key);
+    rememberOrder(order.id);
+    if (form.isConnected && modal.open) await showOrder(order.id);
+  } catch (error) {
+    if (error.code === 'price_changed' && Number.isSafeInteger(error.data.amountRubKopecks)) {
+      current.priceNanoTon = error.data.priceNanoTon;
+      current.amount = error.data.amountRubKopecks;
+      current.key = crypto.randomUUID();
+      const total = form.parentElement?.querySelector('[data-total]');
+      if (total) total.textContent = money(current.amount);
+      feedback.textContent = 'Цена изменилась. Подтверди новую сумму.';
+      button.textContent = 'Подтвердить цену';
+    } else {
+      feedback.textContent = messages[error.code] ?? 'Не удалось создать заказ. Попробуй ещё раз.';
+    }
+    button.disabled = false;
+  }
+}
+
+function rememberOrder(id) {
+  lastOrderId = id;
+  $('#last-order').hidden = false;
+  try { localStorage.setItem('noct:last-order', id); } catch {}
+}
+
+async function showOrder(id) {
+  if (!uuid.test(id ?? '')) return;
+  clearTimeout(orderPoll);
+  await openModal(`<h2 id="modal-title">Статус заказа</h2>
+    <div data-order="${id}" aria-live="polite">Загружаем заказ…</div>`);
+  await refreshOrder(id);
+}
+
+async function refreshOrder(id) {
+  const view = modalContent.querySelector('[data-order]');
+  if (!view || view.dataset.order !== id) return;
+  try {
+    const order = await api('/orders/' + id);
+    if (!view.isConnected || !modal.open) return;
+    const url = safeHttps(order.payment?.confirmationUrl);
+    const control = order.status === 'quoted' ? '<button class="button primary" data-order-action="start">Перейти к оплате</button>' :
+      order.status === 'payment_pending' && order.payment?.mode === 'demo' ?
+        `<button class="button primary" data-order-action="demo" data-payment="${escapeHtml(order.payment.id)}">Подтвердить тестовую оплату</button>` :
+        order.status === 'payment_pending' && url ? `<a class="button primary" href="${escapeHtml(url)}">Оплатить через Anore</a>` : '';
+    const stateKey = order.status + '|' + control;
+    if (view.dataset.state !== stateKey) {
+      view.dataset.state = stateKey;
+      view.innerHTML = `<p>${escapeHtml(order.title)} · ${money(order.amountRubKopecks)}</p>
+        <p><strong>${states[order.status] ?? 'Проверяем заказ'}</strong></p><p class="form-feedback" role="status"></p>${control}`;
+    }
+    if (!['delivered', 'refunded', 'expired', 'payment_canceled'].includes(order.status)) {
+      orderPoll = setTimeout(() => refreshOrder(id), 2800);
+    }
+  } catch {
+    if (!view.isConnected || !modal.open) return;
+    view.innerHTML = '<p>Статус временно недоступен.</p><button class="button secondary" data-order-action="refresh">Обновить</button>';
+    delete view.dataset.state;
+  }
+}
+
+modalContent.addEventListener('click', async event => {
+  const button = event.target.closest('button[data-order-action]');
+  if (!button) return;
+  const id = button.closest('[data-order]').dataset.order;
+  button.disabled = true;
+  clearTimeout(orderPoll);
+  try {
+    if (button.dataset.orderAction === 'start') {
+      const order = await api('/orders/' + id + '/payment', {});
+      const url = safeHttps(order.payment?.confirmationUrl);
+      if (url) { location.assign(url); return; }
+    }
+    if (button.dataset.orderAction === 'demo') await api('/demo/confirm', { paymentId: button.dataset.payment });
+    await refreshOrder(id);
+  } catch (error) {
+    const feedback = button.parentElement?.querySelector('.form-feedback');
+    if (feedback) feedback.textContent = messages[error.code] ?? 'Не удалось выполнить действие. Проверь статус заказа.';
+  } finally { button.disabled = false; }
+});
+
+$('#last-order').addEventListener('click', event => { event.preventDefault(); showOrder(lastOrderId); });
+
+function quoteDetails() {
+  if (!quote) return quoteLoading ? 'Загружаем биржевые котировки.' : 'Курс пока недоступен.';
+  if (quote.mode === 'demo') return 'Фиксированный курс деморежима.';
+  const time = new Intl.DateTimeFormat('ru-RU', { timeStyle: 'short' }).format(new Date(quote.updatedAt));
+  return `${quote.stale ? 'Последний доступный курс' : 'Курс по спотовым котировкам'} · ${time}. GRAM/USDT — ${quote.sources.join(', ')}. USDT/RUB — CoinGecko.`;
+}
+
+function showQuote() {
+  const value = quote ? `1 TON = ${formatRate.format(quote.rate)} ₽` : 'TON / ₽';
+  $('#quote').textContent = value;
+  $('#exchange').title = quoteDetails();
+  $('#exchange').setAttribute('aria-label', `Курс Toncoin. ${value}. ${quoteDetails()}`);
+  $('#quote-state').className = `quote-state${quote ? (quote.stale ? ' stale' : ' live') : ''}`;
+  if (modal.open && $('#rate-description')) {
+    $('#modal-title').textContent = quote ? value : 'Курс TON';
+    $('#rate-description').textContent = quoteDetails();
+  }
+}
+
+async function refreshQuote() {
+  try { quote = await api('/rates/ton-rub'); }
+  catch { quote = undefined; }
+  quoteLoading = false;
+  showQuote();
+}
+
+$('#exchange').addEventListener('click', async () => {
+  await openModal('<h2 id="modal-title">Курс TON</h2><p id="rate-description"></p>');
+  showQuote();
+});
+
+window.addEventListener('scroll', scheduleScrollEffects, { passive: true });
+window.addEventListener('resize', scheduleScrollEffects);
+reducedMotion.addEventListener('change', scheduleScrollEffects);
+loadCatalog();
+refreshQuote();
+if (uuid.test(lastOrderId ?? '')) $('#last-order').hidden = false;
+const returnedOrderId = new URLSearchParams(location.search).get('orderId');
+if (uuid.test(returnedOrderId ?? '')) {
+  rememberOrder(returnedOrderId);
+  showOrder(returnedOrderId);
+}
+setInterval(() => { if (!document.hidden) refreshQuote(); }, refreshInterval);
