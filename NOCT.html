@@ -295,56 +295,98 @@ em { color: var(--blue); font-style: normal; }
 .small { min-height: 40px; }
 .hero-rule { height: 1px; background: var(--line); }
 
-.catalog { padding-block: 40px 58px; }
-.section-head { display: flex; justify-content: space-between; align-items: end; gap: 16px; margin-bottom: 21px; }
+.catalog {
+  --gift-columns: 4;
+  --gift-gap: var(--space-4);
+  width: min(var(--content-max), 100% - var(--space-12));
+  padding-block: var(--space-12) var(--space-16);
+}
+.section-head { display: flex; justify-content: space-between; align-items: end; gap: var(--space-4); margin-bottom: var(--space-6); }
 h2 { font-size: clamp(2rem, 3.75vw, 3.25rem); line-height: 1.08; letter-spacing: -.05em; font-weight: 750; }
-.section-head p { margin-top: 8px; color: var(--muted); line-height: 1.5; }
-.toolbar { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
-.markets, .catalog-controls { display: flex; align-items: center; gap: 7px; }
-.markets button, .search, .sort {
-  border: 1px solid var(--line);
-  background: var(--panel);
-  border-radius: 7px;
-  min-height: 39px;
-  padding-inline: 11px;
+.catalog h2, .modal-frame .gift-detail-heading h2 {
+  font-size: var(--heading-size);
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  font-weight: var(--weight-medium);
+}
+.section-head p { margin-top: var(--space-2); color: var(--text-muted); }
+.toolbar { margin-bottom: var(--space-4); }
+.catalog-controls { display: flex; align-items: stretch; gap: var(--space-3); }
+.search, .sort {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  border-radius: var(--radius-md);
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  white-space: nowrap;
-  font-size: 14px;
-  color: #c9d0dc;
+  min-width: 0;
+  padding-inline: var(--space-3);
+  gap: var(--space-2);
+  font-size: var(--body-small);
+  color: var(--text-muted);
 }
-.markets button { transition: background .2s ease, border-color .2s ease, color .2s ease; }
-.markets button:hover, .markets button[aria-pressed=true] { background: #182743; border-color: #4d6697; color: #dce8ff; }
-.search input, .sort select { background: transparent; color: inherit; border: 0; min-width: 0; font-size: 14px; }
-.search input { width: 131px; }
-.search input::placeholder { color: #a1aaba; }
-.search:focus-within, .sort:focus-within { border-color: #728cba; }
-.search input:focus-visible, .sort select:focus-visible { outline-offset: 1px; }
-.sort { position: relative; }
-.sort select { appearance: none; padding-right: 17px; }
-.sort select option { background: var(--panel); color: var(--ink); }
-.chevron { pointer-events: none; position: absolute; right: 9px; font-size: 13px; }
-.catalog { --gift-columns: 4; --gift-gap: 14px; }
+.search input, .sort select { min-height: var(--size-control); background: transparent; color: var(--text); border: 0; min-width: 0; font: inherit; }
+.search input { width: 100%; }
+.search input::placeholder { color: var(--text-muted); }
+.search:focus-within, .sort:focus-within { outline: var(--focus-width) solid var(--accent); }
+.catalog .search input:focus-visible, .catalog .sort select:focus-visible { outline: 0; }
+.sort select { appearance: none; }
+.sort select option { background: var(--surface); }
+.chevron { pointer-events: none; }
 .gift-grid { display: grid; grid-template-columns: repeat(var(--gift-columns), minmax(0, 1fr)); gap: var(--gift-gap); }
 .catalog-page + .catalog-page { margin-top: var(--gift-gap); }
-.catalog-tail { min-height: 1px; color: var(--muted); text-align: center; }
-.catalog-tail:not([hidden]):has([role="status"]:not(:empty)) { padding-block: 16px; }
-.catalog-tail button { margin-left: 8px; }
-.gift-card { position: relative; overflow: hidden; min-width: 0; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); transition: border-color .23s ease; }
-.gift-card:hover { border-color: #5a739c; }
-.gift-open { width: 100%; padding: 0; border: 0; background: none; text-align: left; display: block; }
-.gift-open:focus-visible { outline-offset: -3px; }
-.gift-picture { position: relative; display: grid; place-items: center; aspect-ratio: 1.08; background: var(--panel-raised); overflow: hidden; }
-.gift-picture img { width: 100%; height: 100%; object-fit: cover; position: absolute; inset: 0; transition: transform .42s ease; }
-.gift-card:hover img { transform: scale(1.035); }
-.gift-placeholder { display: grid; text-align: center; justify-items: center; gap: 9px; color: var(--muted); font-size: 13px; }
-.gift-placeholder [data-icon] { font-size: 30px; }
-.favorite { position: absolute; top: 8px; right: 8px; background: #11151cea; border-color: #ffffff3b; width: 35px; height: 35px; }
-.gift-info { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; padding: 13px 12px; gap: 5px; }
-.gift-name { color: var(--ink); font-weight: 650; font-size: 16px; line-height: 1.35; }
-.gift-serial { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
-.empty { padding: 40px 18px; text-align: center; border: 1px dashed #384557; border-radius: 9px; color: var(--muted); }
+.catalog-tail { min-height: 1px; color: var(--text-muted); text-align: center; }
+.catalog-tail:not([hidden]):has([role="status"]:not(:empty)) { padding-block: var(--space-4); }
+.catalog-tail button, #catalog-note button { margin-inline-start: var(--space-2); }
+.gift-card, .gift-loading { position: relative; min-width: 0; }
+.gift-card { transition: border-color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out); }
+.gift-card:is(:hover, :focus-within) { border-color: var(--border-hover); }
+.gift-open { width: 100%; padding: 0; border: 0; border-radius: inherit; background: none; text-align: left; display: block; }
+.catalog .gift-open:focus-visible { outline-offset: 0; }
+.gift-picture { position: relative; display: grid; place-items: center; aspect-ratio: 1.08; background: var(--surface-2); overflow: hidden; }
+.gift-open .gift-picture, .gift-loading .gift-picture { border-radius: calc(var(--radius-lg) - 1px) calc(var(--radius-lg) - 1px) 0 0; }
+.gift-picture img { width: 100%; height: 100%; object-fit: cover; position: absolute; inset: 0; transition: transform var(--dur-base) var(--ease-out); }
+.gift-placeholder { display: grid; text-align: center; justify-items: center; gap: var(--space-2); padding: var(--space-2); color: var(--text-muted); font-size: var(--caption-size); }
+.gift-placeholder [data-icon] { font-size: var(--space-8); }
+.catalog .favorite {
+  position: absolute;
+  top: var(--space-2);
+  right: var(--space-2);
+  width: var(--size-control);
+  height: var(--size-control);
+  background: var(--surface);
+  border-color: var(--border);
+  border-radius: var(--radius-md);
+}
+.catalog .favorite:is(:hover, [aria-pressed="true"]) { background: var(--surface-2); border-color: var(--border-hover); }
+.catalog .favorite[aria-pressed="true"] svg { color: var(--accent); fill: currentColor; stroke: currentColor; }
+.gift-info { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; padding: var(--space-3); gap: var(--space-1); }
+.gift-name { color: var(--text); font-weight: var(--weight-medium); font-size: var(--body-small); line-height: 1.35; }
+.gift-serial { color: var(--text-muted); font-size: var(--caption-size); }
+.gift-loading .gift-info { min-height: var(--space-16); display: grid; }
+.gift-loading .gift-info span { width: var(--space-16); height: var(--space-3); }
+.gift-loading .gift-info span + span { width: var(--space-12); }
+.empty { padding: var(--space-8) var(--space-4); text-align: center; border: 1px solid var(--border); border-radius: var(--radius-lg); color: var(--text-muted); }
+
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .gift-card:hover { transform: translateY(calc(var(--space-1) * -1)); }
+  .gift-card:hover::before {
+    position: absolute;
+    inset: 100% 0 calc(var(--space-1) * -1);
+    content: "";
+  }
+  .gift-card::after {
+    position: absolute;
+    inset: 0 0 calc(var(--space-1) * -1);
+    border-radius: inherit;
+    content: "";
+    pointer-events: none;
+    background: radial-gradient(var(--space-24) circle at var(--spot-x, 50%) var(--spot-y, 0), var(--accent-soft), transparent);
+    opacity: 0;
+    transition: opacity var(--dur-fast) var(--ease-out);
+  }
+  .gift-card:hover::after { opacity: 1; }
+  .gift-card:hover img { transform: scale(1.04); }
+}
 
 .usernames { padding-bottom: 54px; }
 .username-panel { overflow: hidden; display: grid; grid-template-columns: 1.05fr .95fr; align-items: center; border: 1px solid #303b4f; border-radius: 12px; background: #10151e; }
@@ -372,89 +414,60 @@ dialog:has(.gift-detail) { width: min(840px, calc(100% - 32px)); }
 .gift-detail {
   display: grid;
   grid-template-columns: minmax(0, .9fr) minmax(0, 1fr);
-  gap: 18px 22px;
+  gap: var(--space-6);
   align-items: start;
 }
 .gift-detail-heading {
   grid-column: 1 / -1;
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 14px;
+  gap: var(--space-2) var(--space-3);
   align-items: center;
-  padding-right: 42px;
+  padding-right: var(--size-control);
 }
-.modal-frame .gift-detail-heading h2 {
-  margin: 0;
-  font-size: clamp(24px, 3.5vw, 36px);
-  letter-spacing: -.045em;
-}
-.gift-detail-heading h2 span { color: var(--muted); font-weight: 500; }
-.detail-status {
-  color: #b6d7f6;
-  background: #1b2c40;
-  border: 1px solid #2e4560;
-  padding: 5px 8px;
-  border-radius: 6px;
-  font-size: 13px;
-  white-space: nowrap;
-}
-.detail-picture { aspect-ratio: 1; border-radius: 10px; }
+.modal-frame .gift-detail-heading h2 { margin: 0; }
+.gift-detail-heading h2 span { color: var(--text-muted); font-size: var(--body-size); }
+.detail-picture { width: 100%; aspect-ratio: 1; border-radius: var(--radius-lg); transform-origin: top left; }
 .detail-picture img { object-fit: contain; }
-.gift-detail-info { min-width: 0; display: grid; gap: 13px; }
-.gift-detail-info > .button { justify-self: start; }
-.gift-facts {
-  margin: 0;
-  border: 1px solid var(--line);
-  border-radius: 9px;
-  background: var(--panel-raised);
-}
+.gift-detail-info { min-width: 0; display: grid; gap: var(--space-4); }
+.gift-detail-info > .noct-action { justify-self: start; }
+.gift-facts { margin: 0; }
 .gift-facts > div {
   display: grid;
-  grid-template-columns: 90px minmax(0, 1fr);
+  grid-template-columns: var(--space-24) minmax(0, 1fr);
   align-items: baseline;
-  gap: 8px;
-  padding: 11px 13px;
+  gap: var(--space-2);
+  padding: var(--space-3);
 }
-.gift-facts > div + div { border-top: 1px solid var(--line); }
-.gift-facts dt, .detail-muted { color: var(--muted); font-size: 14px; }
-.gift-facts dd { margin: 0; font-size: 15px; font-weight: 650; overflow-wrap: anywhere; }
-.gift-facts a, .detail-address { color: var(--blue); }
-.detail-address { font-size: 13px; }
-.detail-rarity {
-  display: inline-block;
-  padding: 2px 6px;
-  border-radius: 4px;
-  color: #b5cfff;
-  background: #233550;
-  font-size: 12px;
-  font-weight: 500;
-  white-space: nowrap;
-}
+.gift-facts > div + div { border-top: 1px solid var(--border); }
+.gift-facts dt, .detail-muted { color: var(--text-muted); font-size: var(--caption-size); }
+.gift-facts dd { margin: 0; font-size: var(--body-small); font-weight: var(--weight-medium); overflow-wrap: anywhere; }
+.gift-facts a, .detail-address { color: var(--accent); }
+.detail-address { font: var(--caption-size) var(--noct-font-mono); }
+.detail-rarity { white-space: nowrap; }
 .gift-detail-price {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 6px 12px;
-  padding: 12px 14px;
-  border: 1px solid var(--line);
-  border-radius: 9px;
+  gap: var(--space-1) var(--space-3);
 }
 .gift-detail-price .detail-muted { flex-basis: 100%; }
-.gift-detail-price strong { font-size: 23px; color: var(--ink); }
-.gift-detail-price strong + span { font-size: 14px; color: var(--muted); }
+.gift-detail-price strong { font-size: var(--space-6); font-weight: var(--weight-medium); }
+.gift-detail-price span.noct-number { font-size: var(--body-small); color: var(--text-muted); }
+.modal-frame .gift-detail-info form label { color: var(--text-muted); }
+.noct-theme .gift-detail-info form .form-feedback { margin: 0; color: var(--text-muted); }
 @media (max-width: 610px) {
-  .gift-detail { grid-template-columns: minmax(0, 1fr); gap: 12px; }
-  .gift-detail-heading { padding-right: 38px; }
+  .gift-detail { grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
   .detail-picture { width: min(100%, 300px); justify-self: center; }
-  .gift-facts > div { grid-template-columns: 72px minmax(0, 1fr); }
+  .gift-facts > div { grid-template-columns: var(--space-16) minmax(0, 1fr); }
 }
 .modal-frame label { display: grid; gap: 8px; color: #e1e9f4; font-size: 14px; }
-.modal-frame input { width: 100%; padding: 10px; background: #0c1016; border: 1px solid #3c4a60; color: var(--ink); border-radius: 7px; }
+.modal-frame input:not(.noct-input) { width: 100%; padding: 10px; background: #0c1016; border: 1px solid #3c4a60; color: var(--ink); border-radius: 7px; }
 .modal-frame form .button { margin-top: 15px; }
 .modal-links { display: flex; flex-wrap: wrap; gap: 8px; }
 dialog.noct-theme { border-color: var(--border); border-radius: var(--radius-xl); background: var(--surface); }
 .noct-theme .modal-frame { padding: var(--space-6); }
-.noct-theme .modal-frame h2 {
+.noct-theme #modal-content > h2 {
   margin: 0 var(--size-control) var(--space-3) 0;
   color: var(--text);
   font-size: var(--heading-size);
@@ -530,20 +543,12 @@ dialog.noct-theme { border-color: var(--border); border-radius: var(--radius-xl)
   h1 { font-size: clamp(2.6rem, 12.5vw, 4.6rem); }
   .actions { margin-top: 20px; gap: 7px; }
   .actions .button { min-height: 43px; padding-inline: 10px; font-size: 13px; }
-  .catalog { padding-block: 29px 39px; }
-  .section-head { align-items: start; gap: 8px; }
-  .section-head p { font-size: 14px; }
-  .all-button { padding-inline: 8px; font-size: 12px; }
-  .all-button [data-icon] { display: none; }
-  .markets { width: 100%; overflow: auto; padding-bottom: 3px; }
-  .markets button { font-size: 13px; min-height: 35px; padding-inline: 8px; }
+  .catalog { width: calc(100% - var(--space-8)); padding-block: var(--space-8) var(--space-12); --gift-gap: var(--space-2); }
+  .section-head { flex-wrap: wrap; align-items: start; gap: var(--space-3); }
   .catalog-controls { width: 100%; }
-  .search { flex: 1; min-width: 0; }
-  .search input { width: 100%; }
-  .catalog { --gift-gap: 8px; }
-  .gift-name { font-size: 14px; }
-  .gift-info { padding: 10px; }
-  .favorite { top: 6px; right: 6px; width: 30px; height: 30px; }
+  .search { flex: 1; }
+  .sort [data-icon="sort"] { display: none; }
+  .gift-info { padding: var(--space-2); }
   .username-panel { grid-template-columns: 1fr; }
   .name-art { justify-self: start; width: min(100% - 46px, 272px); margin-left: 23px; padding-block: 0 24px; }
   .usernames { padding-bottom: 38px; }
@@ -556,12 +561,12 @@ dialog.noct-theme { border-color: var(--border); border-radius: var(--radius-xl)
 }
 
 .hero { overflow: clip; }
-.listing-price { display: block; flex-basis: 100%; color: var(--blue); margin-top: 4px; }
+.listing-price { display: block; flex-basis: 100%; color: var(--text); font-weight: var(--weight-medium); margin-top: var(--space-1); }
 .form-feedback:empty, #catalog-note:empty { display: none; }
-.form-feedback, .section-head #catalog-note { color: var(--muted); }
+.form-feedback { color: var(--muted); }
 .modal-frame form { display: grid; gap: 12px; }
 .modal-frame form button:disabled { opacity: .6; cursor: wait; }
-#catalog-note a { color: var(--blue); text-decoration: underline; }
+#catalog-note a { color: var(--accent); text-decoration: underline; }
 .header::after {
   position: absolute;
   content: "";
@@ -590,7 +595,7 @@ h1 > * { display: block; white-space: nowrap; }
 .hero-copy .button { min-height: 50px; border-radius: 10px; padding-inline: 20px; font-size: 15px; }
 .actions .secondary { background: transparent; }
 .actions .secondary:hover { background: #121b2b; }
-.button:active, .favorite:active { scale: .96; }
+.button:active { scale: .96; }
 .showcase {
   position: relative;
   isolation: isolate;
@@ -693,7 +698,7 @@ h1 > * { display: block; white-space: nowrap; }
   from { opacity: 0; translate: 0 52px; rotate: -9deg; scale: .72; }
   to { opacity: 1; translate: none; rotate: 0deg; scale: 1; }
 }
-@keyframes card-in { from { opacity: 0; translate: 0 28px; scale: .95; } to { opacity: 1; translate: none; scale: 1; } }
+@keyframes card-in { from { opacity: 0; transform: translateY(var(--space-3)); } to { opacity: 1; transform: none; } }
 @keyframes dialog-in { from { opacity: 0; transform: translateY(25px) scale(.96); } }
 @keyframes backdrop-in { from { background: transparent; } }
 @media (prefers-reduced-motion: no-preference) {
@@ -703,7 +708,7 @@ h1 > * { display: block; white-space: nowrap; }
   .hero-copy p { animation-delay: .27s; }
   .actions { animation-delay: .36s; }
   .showcase { animation: deal .95s cubic-bezier(.22,.8,.22,1) both; }
-  .gift-card .gift-open { animation: card-in .54s cubic-bezier(.2,.8,.2,1) var(--delay,0ms) both; }
+  .gift-card[data-enter] .gift-open { animation: card-in var(--dur-slow) var(--ease-out) var(--gift-delay) backwards; }
   dialog[open] { animation: dialog-in .32s ease-out; }
   dialog[open]::backdrop { animation: backdrop-in .28s ease-out; }
   .button, .icon-button { transition: background .25s, color .25s, border-color .25s, scale .25s; }
@@ -772,15 +777,15 @@ h1 > * { display: block; white-space: nowrap; }
       <div class="hero-index wrap" aria-hidden="true"><div class="hero-rule"></div></div>
     </section>
 
-    <section class="catalog wrap" id="gifts" aria-labelledby="gift-title">
-      <div class="section-head" data-scroll>
+    <section class="catalog wrap noct-theme" id="gifts" aria-labelledby="gift-title">
+      <div class="section-head">
         <div>
           <h2 id="gift-title">Каталог подарков</h2>
           <p id="catalog-note" role="status">Загружаем подарки…</p>
         </div>
-        <button class="button secondary small all-button" id="show-all" type="button"><span data-icon="grid"></span> Все подарки</button>
+        <button class="noct-action all-button" data-variant="secondary" id="show-all" type="button" hidden>Все подарки</button>
       </div>
-      <div class="toolbar" data-scroll>
+      <div class="toolbar">
         <div class="catalog-controls">
           <label class="search"><span data-icon="search"></span><input id="search" type="search" placeholder="Поиск подарков" aria-label="Поиск подарков"></label>
           <label class="sort"><span data-icon="sort"></span><select id="sort" aria-label="Сортировка"><option value="featured">Подборка</option><option value="name">По названию</option><option value="serial">По номеру</option></select><span class="chevron" data-icon="chevron"></span></label>
@@ -788,11 +793,12 @@ h1 > * { display: block; white-space: nowrap; }
       </div>
       <div id="catalog-results">
         <div class="gift-grid" id="gift-grid"></div>
+        <div class="gift-grid" id="catalog-skeleton" aria-hidden="true"></div>
         <div class="catalog-tail" id="catalog-tail" hidden>
           <span id="catalog-progress" role="status"></span>
-          <button class="button secondary small" id="catalog-retry" type="button" hidden>Повторить</button>
+          <button class="noct-action" data-variant="secondary" id="catalog-retry" type="button" hidden>Повторить</button>
         </div>
-        <p class="empty" id="empty" hidden></p>
+        <p class="empty" id="empty" role="status" hidden></p>
       </div>
     </section>
 
@@ -835,7 +841,6 @@ const icons = {
   at: '<circle cx="11" cy="12" r="3"/><path d="M14 9v5a2 2 0 0 0 4 0v-2a7 7 0 1 0-4 6.3"/>',
   ton: '<path d="M5 6h14a1 1 0 0 1 .9 1.5L12 20 4.1 7.5A1 1 0 0 1 5 6Zm7 0v14"/>',
   heart: '<path d="M20.8 8.8c0 3.9-8.8 9.5-8.8 9.5S3.2 12.7 3.2 8.8a4.5 4.5 0 0 1 8.8-1 4.5 4.5 0 0 1 8.8 1Z"/>',
-  grid: '<rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/>',
   search: '<circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/>',
   sort: '<path d="M4 6h16M7 12h10m-7 6h4"/>',
   chevron: '<path d="m7 10 5 5 5-5"/>',
@@ -864,6 +869,7 @@ const gifts = [
 const $ = selector => document.querySelector(selector);
 const grid = $('#gift-grid');
 const catalogResults = $('#catalog-results');
+const catalogSkeleton = $('#catalog-skeleton');
 const search = $('#search');
 const sort = $('#sort');
 const empty = $('#empty');
@@ -878,6 +884,7 @@ const modalContent = $('#modal-content');
 const modalFrame = $('.modal-frame');
 const header = $('.header');
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+const pointerEffects = window.matchMedia('(hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)');
 const formatRate = new Intl.NumberFormat('ru-RU', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
 const sorters = {
   name: (a, b) => a.name.localeCompare(b.name),
@@ -1067,11 +1074,16 @@ function handleArtwork(container) {
   }
 }
 
-const giftCard = (gift, index) => `<article class="gift-card" data-scroll style="--delay:${index % 4 * 65}ms">
+catalogSkeleton.innerHTML = Array.from({ length: 4 }, () => `<div class="noct-card gift-loading">
+  <div class="gift-picture noct-skeleton"></div>
+  <div class="gift-info"><span class="noct-skeleton"></span><span class="noct-skeleton"></span></div>
+</div>`).join('');
+
+const giftCard = (gift, index, stagger = true) => `<article class="noct-card gift-card"${stagger && index < 12 ? ` data-enter style="--gift-delay:${index * 30}ms"` : ''}>
     <button class="gift-open" type="button" data-open-gift="${gift.slug}" aria-label="Открыть ${escapeHtml(gift.name)} №${gift.serial}">
       ${picture(gift)}
-      <span class="gift-info"><span class="gift-name">${escapeHtml(gift.name)}</span><span class="gift-serial">#${gift.serial}</span>
-      ${Number.isSafeInteger(gift.amountRubKopecks) ? `<strong class="listing-price">${money(gift.amountRubKopecks)}</strong>` : ''}</span>
+      <span class="gift-info"><span class="gift-name">${escapeHtml(gift.name)}</span><span class="gift-serial noct-number">#${gift.serial}</span>
+      ${Number.isSafeInteger(gift.amountRubKopecks) ? `<strong class="listing-price noct-number">${gift.checkout ? '' : '≈ '}${money(gift.amountRubKopecks)}</strong>` : ''}</span>
     </button>
     <button class="icon-button favorite" type="button" aria-label="Избранное: ${escapeHtml(gift.name)}" aria-pressed="${favoriteSlugs.has(gift.slug)}" data-favorite="${gift.slug}">${symbol('heart')}</button>
   </article>`;
@@ -1081,9 +1093,10 @@ async function renderGifts(animate = true, initialPage) {
   const query = search.value.trim().toLowerCase().replace(/^#/, '');
   const inDefaultView = !savedOnly && !query && sort.value === 'featured';
   savedToggle.setAttribute('aria-pressed', String(savedOnly));
-  showAll.lastChild.textContent = showAllGifts && inDefaultView ? ' Подборка' : ' Все подарки';
+  $('#gift-title').textContent = savedOnly ? 'Избранное' : 'Каталог подарков';
+  showAll.textContent = showAllGifts && inDefaultView ? 'Подборка' : 'Все подарки';
   if (animate) {
-    await fade(catalogResults, 0, 210);
+    await fade(catalogResults, 0, 150);
     if (revision !== catalogRevision) return;
   } else {
     animations.get(catalogResults)?.cancel();
@@ -1091,7 +1104,7 @@ async function renderGifts(animate = true, initialPage) {
   }
   if (remoteCatalog) {
     startFeed({ query, sort: sort.value, favorites: savedOnly }, initialPage);
-    if (animate) await fade(catalogResults, 1, 320);
+    if (animate) await fade(catalogResults, 1, 250);
     return;
   }
   const filtered = shopGifts.filter(gift => {
@@ -1100,12 +1113,11 @@ async function renderGifts(animate = true, initialPage) {
   });
   if (sorters[sort.value]) filtered.sort(sorters[sort.value]);
   const visible = showAllGifts || !inDefaultView ? filtered : filtered.slice(0, 4);
-  grid.innerHTML = visible.map(giftCard).join('');
+  grid.innerHTML = visible.map((gift, index) => giftCard(gift, index)).join('');
   handleArtwork(grid);
   empty.hidden = visible.length > 0 || !shopGifts.length;
   empty.textContent = savedOnly && !favoriteSlugs.size ? 'Здесь появятся подарки, отмеченные сердцем.' : 'Подарки по этим условиям не найдены.';
-  scheduleScrollEffects();
-  if (animate) await fade(catalogResults, 1, 320);
+  if (animate) await fade(catalogResults, 1, 250);
 }
 
 function toast(text) {
@@ -1116,12 +1128,12 @@ function toast(text) {
   toastTimer = setTimeout(() => element.classList.remove('show'), 2600);
 }
 
-async function openModal(html, { accountView = false } = {}) {
+async function openModal(html, { themed = false, previewOrigin } = {}) {
   if (closingModal) return;
   const replacing = modal.open;
   if (replacing) await fade(modalContent, 0, 190);
   if (closingModal) return;
-  modal.classList.toggle('noct-theme', accountView);
+  modal.classList.toggle('noct-theme', themed);
   modalContent.innerHTML = html;
   handleArtwork(modalContent);
   if (replacing) {
@@ -1131,6 +1143,15 @@ async function openModal(html, { accountView = false } = {}) {
     modalFrame.style.opacity = '0';
     modal.showModal();
     updatePlayback();
+    const preview = previewOrigin && modalContent.querySelector('.detail-picture');
+    if (preview && !reducedMotion.matches) {
+      const target = preview.getBoundingClientRect();
+      const scale = previewOrigin.width / target.width;
+      preview.animate([
+        { transform: `translate(${previewOrigin.left - target.left}px, ${previewOrigin.top - target.top}px) scale(${scale})`, opacity: 0.3 },
+        { transform: 'none', opacity: 1 }
+      ], { duration: 450, easing: getComputedStyle(modal).getPropertyValue('--ease-out') });
+    }
     await fade(modalFrame, 1, 200);
   }
 }
@@ -1149,7 +1170,7 @@ function traitValue(trait) {
   const rarity = Number.isInteger(trait.rarityPermille) ?
     new Intl.NumberFormat('ru-RU', { style: 'percent', maximumFractionDigits: 1 }).format(trait.rarityPermille / 1000) :
     rarityLabels[trait.rarity];
-  return `${escapeHtml(trait.name)}${rarity ? ` <span class="detail-rarity">${escapeHtml(rarity)}</span>` : ''}`;
+  return `${escapeHtml(trait.name)}${rarity ? ` <span class="noct-badge detail-rarity">${escapeHtml(rarity)}</span>` : ''}`;
 }
 
 function ownerValue(owner) {
@@ -1179,26 +1200,36 @@ function giftDetail(gift, actions = '') {
   ] : [];
   const price = Number.isSafeInteger(gift.amountRubKopecks);
   return `<div class="gift-detail">
-    <header class="gift-detail-heading"><h2 id="modal-title">${escapeHtml(gift.name)} <span>#${gift.serial}</span></h2>
-      ${gift.priceNanoTon ? '<span class="detail-status">В продаже</span>' : ''}</header>
+    <header class="gift-detail-heading"><h2 id="modal-title">${escapeHtml(gift.name)} <span class="noct-number">#${gift.serial}</span></h2>
+      ${gift.priceNanoTon ? '<span class="noct-badge" data-variant="success">В продаже</span>' : ''}</header>
     ${picture(gift, 'detail-picture')}
     <div class="gift-detail-info">
-      ${rows.length ? `<dl class="gift-facts">${rows.map(([label, value]) => `<div><dt>${label}</dt><dd>${value}</dd></div>`).join('')}</dl>` : ''}
       ${price || gift.priceTon ? `<div class="gift-detail-price">
         <span class="detail-muted">Цена лота</span>
-        ${price ? `<strong data-total>${!gift.checkout ? '≈ ' : ''}${money(gift.amountRubKopecks)}</strong>` : ''}
-        ${gift.priceTon ? `<span>${escapeHtml(gift.priceTon)} TON</span>` : ''}
+        ${price ? `<strong class="noct-number" data-total>${!gift.checkout ? '≈ ' : ''}${money(gift.amountRubKopecks)}</strong>` : ''}
+        ${gift.priceTon ? `<span class="noct-number">${escapeHtml(gift.priceTon)} TON</span>` : ''}
       </div>` : ''}
       ${actions}
-      ${marketUrl ? `<a class="button secondary" href="${escapeHtml(marketUrl)}" rel="noreferrer" target="_blank">Открыть подарок</a>` : ''}
+      ${rows.length ? `<dl class="noct-card gift-facts">${rows.map(([label, value]) => `<div><dt>${label}</dt><dd>${value}</dd></div>`).join('')}</dl>` : ''}
+      ${marketUrl ? `<a class="noct-action" data-variant="secondary" href="${escapeHtml(marketUrl)}" rel="noreferrer" target="_blank">Открыть подарок</a>` : ''}
     </div>
   </div>`;
 }
 
-function openGift(gift) {
-  if (gift.checkout) return openCheckout(gift);
-  return openModal(giftDetail(gift));
+function openGift(gift, trigger) {
+  const previewOrigin = trigger?.querySelector('.gift-picture')?.getBoundingClientRect();
+  if (gift.checkout) return openCheckout(gift, previewOrigin);
+  return openModal(giftDetail(gift), { themed: true, previewOrigin });
 }
+
+grid.addEventListener('pointermove', event => {
+  if (!pointerEffects.matches || event.pointerType !== 'mouse') return;
+  const card = event.target.closest('.gift-card');
+  if (!card) return;
+  const bounds = card.getBoundingClientRect();
+  card.style.setProperty('--spot-x', `${event.clientX - bounds.left}px`);
+  card.style.setProperty('--spot-y', `${event.clientY - bounds.top}px`);
+});
 
 grid.addEventListener('click', event => {
   const favorite = event.target.closest('[data-favorite]');
@@ -1207,16 +1238,22 @@ grid.addEventListener('click', event => {
     if (favoriteSlugs.has(id)) favoriteSlugs.delete(id);
     else favoriteSlugs.add(id);
     try { localStorage.setItem('noct:favorites', JSON.stringify([...favoriteSlugs])); } catch {}
-    favorite.setAttribute('aria-pressed', String(favoriteSlugs.has(id)));
+    const saved = favoriteSlugs.has(id);
+    favorite.setAttribute('aria-pressed', String(saved));
+    if (saved && !reducedMotion.matches) {
+      favorite.querySelector('svg').animate([
+        { transform: 'scale(0.82)' }, { transform: 'scale(1.24)', offset: 0.52 }, { transform: 'scale(1)' }
+      ], { duration: 250, easing: 'ease-out' });
+    }
     if (savedOnly) renderGifts();
-    toast(favoriteSlugs.has(id) ? 'Подарок в избранном' : 'Подарок убран из избранного');
+    toast(saved ? 'Подарок в избранном' : 'Подарок убран из избранного');
     return;
   }
   const target = event.target.closest('[data-open-gift]');
   if (target) {
     const slug = target.dataset.openGift;
     const gift = feed?.gifts.get(slug) ?? shopGifts.find(item => item.slug === slug);
-    if (gift) openGift(gift);
+    if (gift) openGift(gift, target);
   }
 });
 
@@ -1336,7 +1373,7 @@ async function readAccount() {
 }
 
 async function openAccountModal(html) {
-  await openModal(html, { accountView: true });
+  await openModal(html, { themed: true });
   if (!modal.open || closingModal || !modal.classList.contains('noct-theme')) return;
   const heading = modalContent.querySelector('h2');
   heading.tabIndex = -1;
@@ -1517,10 +1554,9 @@ function reservePageSpace(page) {
 function updateCatalogPage(page) {
   if (page.near && !page.mounted) {
     page.element.style.height = '';
-    page.element.innerHTML = page.items.map(giftCard).join('');
+    page.element.innerHTML = page.items.map((gift, index) => giftCard(gift, index, !page.measured)).join('');
     handleArtwork(page.element);
     page.mounted = true;
-    scheduleScrollEffects();
   } else if (!page.near && page.mounted && !page.element.contains(document.activeElement)) {
     page.measured = page.element.offsetHeight;
     page.measuredCount = page.items.length;
@@ -1560,7 +1596,7 @@ function appendCatalogCards(state, items) {
     const page = catalogPages.get(element);
     if (page.mounted) {
       const count = element.childElementCount;
-      element.insertAdjacentHTML('beforeend', page.items.slice(count).map((gift, index) => giftCard(gift, count + index)).join(''));
+      element.insertAdjacentHTML('beforeend', page.items.slice(count).map((gift, index) => giftCard(gift, count + index, false)).join(''));
       for (const card of [...element.children].slice(count)) handleArtwork(card);
     } else {
       if (page.measuredCount !== page.items.length) page.measured = null;
@@ -1568,7 +1604,6 @@ function appendCatalogCards(state, items) {
     }
   }
   state.appendFrom = state.lastPage?.element;
-  scheduleScrollEffects();
 }
 
 function parseCatalogItems(response) {
@@ -1603,6 +1638,8 @@ async function loadFeedPage(state, initialPage) {
   state.failed = false;
   catalogRetry.hidden = true;
   catalogProgress.textContent = 'Загружаем подарки…';
+  catalogSkeleton.hidden = Boolean(state.gifts.size);
+  grid.setAttribute('aria-busy', 'true');
   const params = new URLSearchParams({ q: state.query, sort: state.sort });
   const fetchPage = () => api('/checkout/listings?' + params, undefined, undefined, state.abort.signal);
   try {
@@ -1627,7 +1664,7 @@ async function loadFeedPage(state, initialPage) {
       state.waiting = response.waiting;
       state.finished = !state.cursor && !state.waiting;
     }
-    catalogProgress.textContent = '';
+    catalogProgress.textContent = state.waiting && !state.gifts.size ? 'Ждём загрузки каталога…' : '';
     catalogTail.hidden = state.finished;
     empty.hidden = Boolean(state.gifts.size) || !state.finished;
     empty.textContent = state.favorites && !favoriteSlugs.size ? 'Здесь появятся подарки, отмеченные сердцем.' :
@@ -1639,7 +1676,11 @@ async function loadFeedPage(state, initialPage) {
     catalogRetry.hidden = false;
   } finally {
     state.loading = false;
-    if (feed === state) scheduleNextPage();
+    if (feed === state) {
+      catalogSkeleton.hidden = Boolean(state.gifts.size) || state.finished || state.failed;
+      if (catalogSkeleton.hidden) grid.removeAttribute('aria-busy');
+      scheduleNextPage();
+    }
   }
 }
 
@@ -1660,7 +1701,10 @@ catalogRetry.addEventListener('click', () => { if (feed) void loadFeedPage(feed)
 
 async function loadCatalog() {
   const note = $('#catalog-note');
-  $('#show-all').hidden = true;
+  showAll.hidden = true;
+  note.textContent = 'Загружаем подарки…';
+  catalogSkeleton.hidden = false;
+  grid.setAttribute('aria-busy', 'true');
   try {
     let response;
     try { response = await api('/checkout/listings'); }
@@ -1687,27 +1731,30 @@ async function loadCatalog() {
       note.append(link);
     } else {
       const retry = document.createElement('button');
-      retry.className = 'button';
+      retry.className = 'noct-action';
+      retry.dataset.variant = 'secondary';
       retry.type = 'button';
       retry.textContent = 'Обновить';
       retry.addEventListener('click', loadCatalog, { once: true });
       note.append(' ', retry);
     }
   }
-  $('#show-all').hidden = shopGifts.length <= 4;
+  showAll.hidden = shopGifts.length <= 4;
+  catalogSkeleton.hidden = true;
+  grid.removeAttribute('aria-busy');
   await renderGifts(false);
 }
 
 let draft;
-function openCheckout(gift) {
+function openCheckout(gift, previewOrigin) {
   draft = { gift, key: crypto.randomUUID(), priceNanoTon: gift.priceNanoTon, amount: gift.amountRubKopecks };
   return openModal(giftDetail(gift, `<form id="checkout-form">
       ${gift.source === 'Telegram'
-        ? '<label>Публичный @username получателя<input name="recipient" placeholder="@username" autocomplete="off" maxlength="33" required></label>'
-        : '<label>Telegram ID получателя<input name="recipient" inputmode="numeric" pattern="[0-9]+" maxlength="16" required></label>'}
+        ? '<label>Публичный @username получателя<input class="noct-input" name="recipient" placeholder="@username" autocomplete="off" maxlength="33" required></label>'
+        : '<label>Telegram ID получателя<input class="noct-input" name="recipient" inputmode="numeric" pattern="[0-9]+" maxlength="16" required></label>'}
       <p class="form-feedback" role="status"></p>
-      <button class="button primary" type="submit">Оформить заказ</button>
-    </form>`));
+      <button class="noct-action" type="submit">Оформить заказ</button>
+    </form>`), { themed: true, previewOrigin });
 }
 
 async function submitCheckout(form) {

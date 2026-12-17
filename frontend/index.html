@@ -54,15 +54,15 @@
       <div class="hero-index wrap" aria-hidden="true"><div class="hero-rule"></div></div>
     </section>
 
-    <section class="catalog wrap" id="gifts" aria-labelledby="gift-title">
-      <div class="section-head" data-scroll>
+    <section class="catalog wrap noct-theme" id="gifts" aria-labelledby="gift-title">
+      <div class="section-head">
         <div>
           <h2 id="gift-title">Каталог подарков</h2>
           <p id="catalog-note" role="status">Загружаем подарки…</p>
         </div>
-        <button class="button secondary small all-button" id="show-all" type="button"><span data-icon="grid"></span> Все подарки</button>
+        <button class="noct-action all-button" data-variant="secondary" id="show-all" type="button" hidden>Все подарки</button>
       </div>
-      <div class="toolbar" data-scroll>
+      <div class="toolbar">
         <div class="catalog-controls">
           <label class="search"><span data-icon="search"></span><input id="search" type="search" placeholder="Поиск подарков" aria-label="Поиск подарков"></label>
           <label class="sort"><span data-icon="sort"></span><select id="sort" aria-label="Сортировка"><option value="featured">Подборка</option><option value="name">По названию</option><option value="serial">По номеру</option></select><span class="chevron" data-icon="chevron"></span></label>
@@ -70,11 +70,12 @@
       </div>
       <div id="catalog-results">
         <div class="gift-grid" id="gift-grid"></div>
+        <div class="gift-grid" id="catalog-skeleton" aria-hidden="true"></div>
         <div class="catalog-tail" id="catalog-tail" hidden>
           <span id="catalog-progress" role="status"></span>
-          <button class="button secondary small" id="catalog-retry" type="button" hidden>Повторить</button>
+          <button class="noct-action" data-variant="secondary" id="catalog-retry" type="button" hidden>Повторить</button>
         </div>
-        <p class="empty" id="empty" hidden></p>
+        <p class="empty" id="empty" role="status" hidden></p>
       </div>
     </section>
 
