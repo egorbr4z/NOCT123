@@ -10,7 +10,9 @@ for (const name of fs.readdirSync(dist + 'assets').filter(name => name.endsWith(
 const embedded = read('app.js').replace(/const officialArtwork = .*?;/, () =>
   'const artwork = ' + JSON.stringify(artwork) + ';\nconst officialArtwork = slug => artwork[slug];');
 new (require('node:vm').Script)(embedded);
-const html = read('index.html').replace('<link rel="stylesheet" href="style.css">', () => '<style>\n' + read('style.css') + '</style>')
+const html = read('index.html')
+  .replace(/<link rel="stylesheet" href="(noct-tokens\.css|noct-ui\.css|style\.css)">/g,
+    (_link, file) => '<style>\n' + read(file) + '</style>')
   .replace('  <script src="app.js" defer></script>\n', '')
   .replace('</body>', () => '<script>\n' + embedded + '</script>\n</body>');
 if (Object.keys(artwork).length !== 8 || html.includes('assets/')) throw new Error('Missing artwork');

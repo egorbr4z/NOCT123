@@ -245,14 +245,48 @@ dialog:has(.gift-detail) { width: min(840px, calc(100% - 32px)); }
 .modal-frame input { width: 100%; padding: 10px; background: #0c1016; border: 1px solid #3c4a60; color: var(--ink); border-radius: 7px; }
 .modal-frame form .button { margin-top: 15px; }
 .modal-links { display: flex; flex-wrap: wrap; gap: 8px; }
-.account-profile { display: flex; align-items: center; gap: 14px; padding: 14px; margin: 18px 0; background: var(--panel-raised); border: 1px solid var(--line); border-radius: 9px; }
-.account-profile [data-icon] { color: var(--blue); flex: 0 0 auto; font-size: 24px; }
+dialog.noct-theme { border-color: var(--border); border-radius: var(--radius-xl); background: var(--surface); }
+.noct-theme .modal-frame { padding: var(--space-6); }
+.noct-theme .modal-frame h2 {
+  margin: 0 var(--size-control) var(--space-3) 0;
+  color: var(--text);
+  font-size: var(--heading-size);
+  font-weight: var(--weight-medium);
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+}
+.noct-theme .modal-frame p { color: var(--text-muted); line-height: 1.6; margin-bottom: var(--space-4); }
+.noct-theme .modal-frame p.noct-error { color: var(--danger); }
+.noct-theme .modal-frame p:empty { margin: 0; }
+.noct-theme .modal-frame .close-modal {
+  top: var(--space-4);
+  right: var(--space-4);
+  width: var(--size-control);
+  min-height: var(--size-control);
+  border-color: var(--border);
+  border-radius: var(--radius-md);
+  background: transparent;
+}
+.noct-theme .modal-frame .close-modal:hover { background: var(--surface-2); border-color: var(--border-hover); }
+.account-profile { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-4); margin: var(--space-4) 0; }
+.account-profile [data-icon] { color: var(--accent); flex: 0 0 auto; font-size: var(--space-6); }
 .account-profile div { min-width: 0; overflow-wrap: anywhere; }
 .account-profile strong, .account-profile small { display: block; }
-.account-profile small { color: var(--muted); margin-top: 4px; }
-.account-login-code { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 16px 0; }
-.account-login-code output { color: var(--ink); background: var(--panel-raised); border: 1px solid var(--line); border-radius: 8px; padding: 9px 12px; font: 600 1.15rem/1.35 ui-monospace, monospace; letter-spacing: .12em; user-select: all; }
-#account-login-status { margin-top: 12px; }
+.account-profile strong { font-weight: var(--weight-medium); }
+.account-profile small { color: var(--text-muted); margin-top: var(--space-1); font-size: var(--caption-size); }
+.account-login-code { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); margin: var(--space-4) 0; }
+.account-login-code output {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--size-control);
+  padding-inline: var(--space-3);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-weight: var(--weight-medium);
+  user-select: all;
+}
+.noct-theme #account-login-status, .noct-theme #account-feedback:not(:empty) { margin-top: var(--space-3); margin-bottom: 0; }
 .toast { position: fixed; z-index: 20; right: 20px; bottom: 20px; padding: 11px 14px; border: 1px solid #4d6793; border-radius: 8px; color: #e8f0ff; background: #1a2841; opacity: 0; transform: translateY(9px); pointer-events: none; transition: opacity .22s ease, transform .22s ease; }
 .toast.show { opacity: 1; transform: none; }
 [data-scroll] { opacity: var(--scroll-opacity, 1); translate: 0 var(--scroll-offset, 0px); }

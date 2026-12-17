@@ -10,6 +10,200 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;600&family=Geist+Mono:wght@400;600&display=swap" rel="stylesheet">
+  <style>
+.noct-theme {
+  color-scheme: dark;
+  --bg: #09090B;
+  --surface: #111114;
+  --surface-2: #17171B;
+  --border: rgba(255, 255, 255, 0.07);
+  --border-hover: rgba(255, 255, 255, 0.16);
+  --text: #F4F4F5;
+  --text-muted: #8B8B94;
+  --text-faint: #5A5A63;
+  --accent: #5B7CFF;
+  --accent-soft: rgba(91, 124, 255, 0.14);
+  --accent-glow: rgba(91, 124, 255, 0.35);
+  --success: #34D399;
+  --danger: #F87171;
+  --warning: #FBBF24;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 24px;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --dur-fast: 150ms;
+  --dur-base: 250ms;
+  --dur-slow: 450ms;
+  --dur-hero: 800ms;
+  --size-control: 44px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-12: 48px;
+  --space-16: 64px;
+  --space-24: 96px;
+  --content-max: 1200px;
+  --heading-size: 32px;
+  --body-size: 16px;
+  --body-small: 15px;
+  --caption-size: 13px;
+  --weight-medium: 600;
+  --focus-width: 2px;
+  --header-blur: 16px;
+  --header-surface: rgba(9, 9, 11, 0.7);
+  --noct-font-sans: var(--geist-sans, "Geist"), Arial, sans-serif;
+  --noct-font-mono: var(--geist-mono, "Geist Mono"), monospace;
+}
+</style>
+  <style>
+.noct-theme {
+  color: var(--text);
+  font-family: var(--noct-font-sans);
+  font-size: var(--body-size);
+  line-height: 1.6;
+}
+
+.noct-theme :is(a, button, input):focus-visible {
+  outline: var(--focus-width) solid var(--accent);
+  outline-offset: var(--focus-width);
+}
+
+.noct-action {
+  position: relative;
+  display: inline-flex;
+  min-height: var(--size-control);
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  padding-inline: var(--space-4);
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: var(--text);
+  color: var(--bg);
+  font: inherit;
+  font-size: var(--body-small);
+  font-weight: var(--weight-medium);
+  text-decoration: none;
+  cursor: pointer;
+  transition: transform var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out),
+    background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
+}
+
+.noct-action[data-variant="secondary"] {
+  border-color: var(--border);
+  background: transparent;
+  color: var(--text);
+}
+
+.noct-action:disabled { opacity: 0.6; cursor: default; }
+.noct-action[aria-busy="true"] { cursor: progress; }
+.noct-action:active:not(:disabled) { transform: scale(0.97); }
+
+@media (hover: hover) {
+  .noct-action:not([data-variant="secondary"]):hover:not(:disabled) {
+    box-shadow: 0 0 var(--space-4) var(--accent-glow);
+  }
+
+  .noct-action[data-variant="secondary"]:hover:not(:disabled) {
+    background: var(--surface-2);
+    border-color: var(--border-hover);
+  }
+}
+
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .noct-action:not([data-variant="secondary"]):hover:not(:disabled, :active) {
+    transform: translateY(calc(var(--focus-width) * -1));
+  }
+
+  .noct-action:not([data-variant="secondary"])::after {
+    position: absolute;
+    inset: 0 0 calc(var(--focus-width) * -1);
+    content: "";
+  }
+}
+
+.noct-card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+
+.noct-input {
+  display: block;
+  width: 100%;
+  min-height: var(--size-control);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  transition: box-shadow var(--dur-fast) var(--ease-out);
+}
+
+.noct-theme .noct-input:focus-visible { outline-offset: 0; box-shadow: 0 0 0 var(--focus-width) var(--accent-soft); }
+.noct-input::placeholder { color: var(--text-muted); }
+.noct-input[aria-invalid="true"] { border-color: var(--danger); }
+.noct-input:disabled { color: var(--text-muted); background: var(--surface-2); }
+
+.noct-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+  font-size: var(--caption-size);
+}
+
+.noct-badge::before {
+  content: "";
+  width: var(--space-2);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.noct-badge[data-variant="success"]::before { background: var(--success); }
+.noct-badge[data-variant="warning"]::before { background: var(--warning); }
+
+.noct-skeleton {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+
+.noct-skeleton::after {
+  position: absolute;
+  inset: 0;
+  content: "";
+  background: linear-gradient(90deg, transparent, var(--border), transparent);
+  animation: noct-shimmer calc(var(--dur-hero) * 2) linear infinite;
+}
+
+@keyframes noct-shimmer {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(100%); }
+}
+
+.noct-number { font-family: var(--noct-font-mono); font-variant-numeric: tabular-nums; }
+.noct-muted { color: var(--text-muted); }
+.noct-error { color: var(--danger); }
+
+@media (prefers-reduced-motion: reduce) {
+  .noct-action { transition: none; }
+  .noct-action:hover:not(:disabled), .noct-action:active:not(:disabled) { transform: none; }
+  .noct-skeleton::after { animation: none; opacity: 0; }
+}
+</style>
   <style>
 :root {
   color-scheme: dark;
@@ -258,14 +452,48 @@ dialog:has(.gift-detail) { width: min(840px, calc(100% - 32px)); }
 .modal-frame input { width: 100%; padding: 10px; background: #0c1016; border: 1px solid #3c4a60; color: var(--ink); border-radius: 7px; }
 .modal-frame form .button { margin-top: 15px; }
 .modal-links { display: flex; flex-wrap: wrap; gap: 8px; }
-.account-profile { display: flex; align-items: center; gap: 14px; padding: 14px; margin: 18px 0; background: var(--panel-raised); border: 1px solid var(--line); border-radius: 9px; }
-.account-profile [data-icon] { color: var(--blue); flex: 0 0 auto; font-size: 24px; }
+dialog.noct-theme { border-color: var(--border); border-radius: var(--radius-xl); background: var(--surface); }
+.noct-theme .modal-frame { padding: var(--space-6); }
+.noct-theme .modal-frame h2 {
+  margin: 0 var(--size-control) var(--space-3) 0;
+  color: var(--text);
+  font-size: var(--heading-size);
+  font-weight: var(--weight-medium);
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+}
+.noct-theme .modal-frame p { color: var(--text-muted); line-height: 1.6; margin-bottom: var(--space-4); }
+.noct-theme .modal-frame p.noct-error { color: var(--danger); }
+.noct-theme .modal-frame p:empty { margin: 0; }
+.noct-theme .modal-frame .close-modal {
+  top: var(--space-4);
+  right: var(--space-4);
+  width: var(--size-control);
+  min-height: var(--size-control);
+  border-color: var(--border);
+  border-radius: var(--radius-md);
+  background: transparent;
+}
+.noct-theme .modal-frame .close-modal:hover { background: var(--surface-2); border-color: var(--border-hover); }
+.account-profile { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-4); margin: var(--space-4) 0; }
+.account-profile [data-icon] { color: var(--accent); flex: 0 0 auto; font-size: var(--space-6); }
 .account-profile div { min-width: 0; overflow-wrap: anywhere; }
 .account-profile strong, .account-profile small { display: block; }
-.account-profile small { color: var(--muted); margin-top: 4px; }
-.account-login-code { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 16px 0; }
-.account-login-code output { color: var(--ink); background: var(--panel-raised); border: 1px solid var(--line); border-radius: 8px; padding: 9px 12px; font: 600 1.15rem/1.35 ui-monospace, monospace; letter-spacing: .12em; user-select: all; }
-#account-login-status { margin-top: 12px; }
+.account-profile strong { font-weight: var(--weight-medium); }
+.account-profile small { color: var(--text-muted); margin-top: var(--space-1); font-size: var(--caption-size); }
+.account-login-code { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); margin: var(--space-4) 0; }
+.account-login-code output {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--size-control);
+  padding-inline: var(--space-3);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-weight: var(--weight-medium);
+  user-select: all;
+}
+.noct-theme #account-login-status, .noct-theme #account-feedback:not(:empty) { margin-top: var(--space-3); margin-bottom: 0; }
 .toast { position: fixed; z-index: 20; right: 20px; bottom: 20px; padding: 11px 14px; border: 1px solid #4d6793; border-radius: 8px; color: #e8f0ff; background: #1a2841; opacity: 0; transform: translateY(9px); pointer-events: none; transition: opacity .22s ease, transform .22s ease; }
 .toast.show { opacity: 1; transform: none; }
 [data-scroll] { opacity: var(--scroll-opacity, 1); translate: 0 var(--scroll-offset, 0px); }
@@ -888,11 +1116,12 @@ function toast(text) {
   toastTimer = setTimeout(() => element.classList.remove('show'), 2600);
 }
 
-async function openModal(html) {
+async function openModal(html, { accountView = false } = {}) {
   if (closingModal) return;
   const replacing = modal.open;
   if (replacing) await fade(modalContent, 0, 190);
   if (closingModal) return;
+  modal.classList.toggle('noct-theme', accountView);
   modalContent.innerHTML = html;
   handleArtwork(modalContent);
   if (replacing) {
@@ -1106,33 +1335,41 @@ async function readAccount() {
   return showAccountState(await api('/account'));
 }
 
+async function openAccountModal(html) {
+  await openModal(html, { accountView: true });
+  if (!modal.open || closingModal || !modal.classList.contains('noct-theme')) return;
+  const heading = modalContent.querySelector('h2');
+  heading.tabIndex = -1;
+  heading.focus({ preventScroll: true });
+}
+
 async function openAccount(message = '', state = null) {
   try { state ??= await readAccount(); }
   catch { /* The same dialog lets the customer retry when the API is reachable. */ }
   const notice = message ? `<p role="status">${escapeHtml(message)}</p>` : '';
   if (!state) {
-    return openModal(`<h2 id="modal-title">Личный кабинет</h2>
-      <p role="status">Не удалось загрузить личный кабинет.</p>
-      <button class="button primary" id="account-retry" type="button">Повторить</button>`);
+    return openAccountModal(`<h2 id="modal-title">Личный кабинет</h2>
+      <p class="noct-error" role="status">Не удалось загрузить личный кабинет.</p>
+      <button class="noct-action" id="account-retry" type="button">Повторить</button>`);
   }
   if (!state.enabled) {
-    return openModal('<h2 id="modal-title">Личный кабинет</h2><p>Вход временно недоступен. Попробуй позже.</p>');
+    return openAccountModal('<h2 id="modal-title">Личный кабинет</h2><p>Вход временно недоступен. Попробуй позже.</p>');
   }
   if (!state.account) {
-    return openModal(`<h2 id="modal-title">Личный кабинет</h2>${notice}
-      <button class="button primary" id="account-connect" type="button">${symbol('telegram')} Войти через Telegram</button>
-      <p class="form-feedback" id="account-feedback" role="status"></p>`);
+    return openAccountModal(`<h2 id="modal-title">Личный кабинет</h2>${notice}
+      <button class="noct-action" id="account-connect" type="button">${symbol('telegram')} Войти через Telegram</button>
+      <p id="account-feedback" role="status"></p>`);
   }
   const { name, username, telegramId } = state.account;
   const profileName = name || (username ? '@' + username : 'Аккаунт Telegram');
-  return openModal(`<h2 id="modal-title">Личный кабинет</h2>
-    <div class="account-profile">
+  return openAccountModal(`<h2 id="modal-title">Личный кабинет</h2>
+    <div class="noct-card account-profile">
       ${symbol('telegram')}
       <div><strong>${escapeHtml(profileName)}</strong>
-        <small>${name && username ? '@' + escapeHtml(username) + ' · ' : ''}Telegram ID ${escapeHtml(telegramId)}</small></div>
+        <small>${name && username ? '@' + escapeHtml(username) + ' · ' : ''}Telegram ID <span class="noct-number">${escapeHtml(telegramId)}</span></small></div>
     </div>
-    <button class="button secondary" id="account-logout" type="button">Выйти</button>
-    <p class="form-feedback" id="account-feedback" role="status"></p>`);
+    <button class="noct-action" data-variant="secondary" id="account-logout" type="button">Выйти</button>
+    <p id="account-feedback" role="status"></p>`);
 }
 
 let loginPoll;
@@ -1144,17 +1381,20 @@ function stopAccountLogin() {
 
 async function beginAccountLogin(button) {
   button.disabled = true;
-  $('#account-feedback').textContent = 'Готовим вход через Telegram…';
+  button.setAttribute('aria-busy', 'true');
+  const feedback = $('#account-feedback');
+  feedback.classList.remove('noct-error');
+  feedback.textContent = 'Готовим вход через Telegram…';
   try {
     const login = await api('/auth/telegram', {});
     if (!button.isConnected || !modal.open) return;
-    await openModal(`<h2 id="modal-title">Подтверди вход</h2>
+    await openAccountModal(`<h2 id="modal-title">Подтверди вход</h2>
       <p>Открой бота NOCT, нажми «Старт» и отправь ему этот код. Затем вернись в эту вкладку.</p>
       <div class="account-login-code">
-        <output id="account-login-code">${escapeHtml(login.code)}</output>
-        <button class="button secondary small" id="account-copy-code" type="button">Копировать</button>
+        <output class="noct-number" id="account-login-code">${escapeHtml(login.code)}</output>
+        <button class="noct-action" data-variant="secondary" id="account-copy-code" type="button">Копировать</button>
       </div>
-      <a class="button primary" href="${escapeHtml(login.url)}" target="_blank" rel="noopener noreferrer">
+      <a class="noct-action" href="${escapeHtml(login.url)}" target="_blank" rel="noopener noreferrer">
         ${symbol('telegram')} Открыть бота
       </a>
       <p id="account-login-status" role="status">Ждём подтверждения. Код действует 5 минут.</p>`);
@@ -1186,7 +1426,9 @@ async function beginAccountLogin(button) {
   } catch (error) {
     if (button.isConnected) {
       button.disabled = false;
-      $('#account-feedback').textContent = error.code === 'telegram_bot_unavailable'
+      button.removeAttribute('aria-busy');
+      feedback.classList.add('noct-error');
+      feedback.textContent = error.code === 'telegram_bot_unavailable'
         ? 'Бот NOCT временно недоступен. Попробуй ещё раз позже.'
         : 'Не удалось начать вход. Проверь подключение и попробуй ещё раз.';
     }
@@ -1222,7 +1464,9 @@ modalContent.addEventListener('click', async event => {
   } catch {
     if (button.isConnected) {
       button.disabled = false;
-      $('#account-feedback').textContent = 'Не удалось выйти. Попробуй ещё раз.';
+      const feedback = $('#account-feedback');
+      feedback.classList.add('noct-error');
+      feedback.textContent = 'Не удалось выйти. Попробуй ещё раз.';
     }
   }
 });

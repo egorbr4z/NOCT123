@@ -1,0 +1,141 @@
+.noct-theme {
+  color: var(--text);
+  font-family: var(--noct-font-sans);
+  font-size: var(--body-size);
+  line-height: 1.6;
+}
+
+.noct-theme :is(a, button, input):focus-visible {
+  outline: var(--focus-width) solid var(--accent);
+  outline-offset: var(--focus-width);
+}
+
+.noct-action {
+  position: relative;
+  display: inline-flex;
+  min-height: var(--size-control);
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  padding-inline: var(--space-4);
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: var(--text);
+  color: var(--bg);
+  font: inherit;
+  font-size: var(--body-small);
+  font-weight: var(--weight-medium);
+  text-decoration: none;
+  cursor: pointer;
+  transition: transform var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out),
+    background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
+}
+
+.noct-action[data-variant="secondary"] {
+  border-color: var(--border);
+  background: transparent;
+  color: var(--text);
+}
+
+.noct-action:disabled { opacity: 0.6; cursor: default; }
+.noct-action[aria-busy="true"] { cursor: progress; }
+.noct-action:active:not(:disabled) { transform: scale(0.97); }
+
+@media (hover: hover) {
+  .noct-action:not([data-variant="secondary"]):hover:not(:disabled) {
+    box-shadow: 0 0 var(--space-4) var(--accent-glow);
+  }
+
+  .noct-action[data-variant="secondary"]:hover:not(:disabled) {
+    background: var(--surface-2);
+    border-color: var(--border-hover);
+  }
+}
+
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .noct-action:not([data-variant="secondary"]):hover:not(:disabled, :active) {
+    transform: translateY(calc(var(--focus-width) * -1));
+  }
+
+  .noct-action:not([data-variant="secondary"])::after {
+    position: absolute;
+    inset: 0 0 calc(var(--focus-width) * -1);
+    content: "";
+  }
+}
+
+.noct-card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+
+.noct-input {
+  display: block;
+  width: 100%;
+  min-height: var(--size-control);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  transition: box-shadow var(--dur-fast) var(--ease-out);
+}
+
+.noct-theme .noct-input:focus-visible { outline-offset: 0; box-shadow: 0 0 0 var(--focus-width) var(--accent-soft); }
+.noct-input::placeholder { color: var(--text-muted); }
+.noct-input[aria-invalid="true"] { border-color: var(--danger); }
+.noct-input:disabled { color: var(--text-muted); background: var(--surface-2); }
+
+.noct-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+  font-size: var(--caption-size);
+}
+
+.noct-badge::before {
+  content: "";
+  width: var(--space-2);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.noct-badge[data-variant="success"]::before { background: var(--success); }
+.noct-badge[data-variant="warning"]::before { background: var(--warning); }
+
+.noct-skeleton {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+
+.noct-skeleton::after {
+  position: absolute;
+  inset: 0;
+  content: "";
+  background: linear-gradient(90deg, transparent, var(--border), transparent);
+  animation: noct-shimmer calc(var(--dur-hero) * 2) linear infinite;
+}
+
+@keyframes noct-shimmer {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(100%); }
+}
+
+.noct-number { font-family: var(--noct-font-mono); font-variant-numeric: tabular-nums; }
+.noct-muted { color: var(--text-muted); }
+.noct-error { color: var(--danger); }
+
+@media (prefers-reduced-motion: reduce) {
+  .noct-action { transition: none; }
+  .noct-action:hover:not(:disabled), .noct-action:active:not(:disabled) { transform: none; }
+  .noct-skeleton::after { animation: none; opacity: 0; }
+}

@@ -286,11 +286,12 @@ function toast(text) {
   toastTimer = setTimeout(() => element.classList.remove('show'), 2600);
 }
 
-async function openModal(html) {
+async function openModal(html, { accountView = false } = {}) {
   if (closingModal) return;
   const replacing = modal.open;
   if (replacing) await fade(modalContent, 0, 190);
   if (closingModal) return;
+  modal.classList.toggle('noct-theme', accountView);
   modalContent.innerHTML = html;
   handleArtwork(modalContent);
   if (replacing) {
@@ -504,33 +505,41 @@ async function readAccount() {
   return showAccountState(await api('/account'));
 }
 
+async function openAccountModal(html) {
+  await openModal(html, { accountView: true });
+  if (!modal.open || closingModal || !modal.classList.contains('noct-theme')) return;
+  const heading = modalContent.querySelector('h2');
+  heading.tabIndex = -1;
+  heading.focus({ preventScroll: true });
+}
+
 async function openAccount(message = '', state = null) {
   try { state ??= await readAccount(); }
   catch { /* The same dialog lets the customer retry when the API is reachable. */ }
   const notice = message ? `<p role="status">${escapeHtml(message)}</p>` : '';
   if (!state) {
-    return openModal(`<h2 id="modal-title">Личный кабинет</h2>
-      <p role="status">Не удалось загрузить личный кабинет.</p>
-      <button class="button primary" id="account-retry" type="button">Повторить</button>`);
+    return openAccountModal(`<h2 id="modal-title">Личный кабинет</h2>
+      <p class="noct-error" role="status">Не удалось загрузить личный кабинет.</p>
+      <button class="noct-action" id="account-retry" type="button">Повторить</button>`);
   }
   if (!state.enabled) {
-    return openModal('<h2 id="modal-title">Личный кабинет</h2><p>Вход временно недоступен. Попробуй позже.</p>');
+    return openAccountModal('<h2 id="modal-title">Личный кабинет</h2><p>Вход временно недоступен. Попробуй позже.</p>');
   }
   if (!state.account) {
-    return openModal(`<h2 id="modal-title">Личный кабинет</h2>${notice}
-      <button class="button primary" id="account-connect" type="button">${symbol('telegram')} Войти через Telegram</button>
-      <p class="form-feedback" id="account-feedback" role="status"></p>`);
+    return openAccountModal(`<h2 id="modal-title">Личный кабинет</h2>${notice}
+      <button class="noct-action" id="account-connect" type="button">${symbol('telegram')} Войти через Telegram</button>
+      <p id="account-feedback" role="status"></p>`);
   }
   const { name, username, telegramId } = state.account;
   const profileName = name || (username ? '@' + username : 'Аккаунт Telegram');
-  return openModal(`<h2 id="modal-title">Личный кабинет</h2>
-    <div class="account-profile">
+  return openAccountModal(`<h2 id="modal-title">Личный кабинет</h2>
+    <div class="noct-card account-profile">
       ${symbol('telegram')}
       <div><strong>${escapeHtml(profileName)}</strong>
-        <small>${name && username ? '@' + escapeHtml(username) + ' · ' : ''}Telegram ID ${escapeHtml(telegramId)}</small></div>
+        <small>${name && username ? '@' + escapeHtml(username) + ' · ' : ''}Telegram ID <span class="noct-number">${escapeHtml(telegramId)}</span></small></div>
     </div>
-    <button class="button secondary" id="account-logout" type="button">Выйти</button>
-    <p class="form-feedback" id="account-feedback" role="status"></p>`);
+    <button class="noct-action" data-variant="secondary" id="account-logout" type="button">Выйти</button>
+    <p id="account-feedback" role="status"></p>`);
 }
 
 let loginPoll;
@@ -542,17 +551,20 @@ function stopAccountLogin() {
 
 async function beginAccountLogin(button) {
   button.disabled = true;
-  $('#account-feedback').textContent = 'Готовим вход через Telegram…';
+  button.setAttribute('aria-busy', 'true');
+  const feedback = $('#account-feedback');
+  feedback.classList.remove('noct-error');
+  feedback.textContent = 'Готовим вход через Telegram…';
   try {
     const login = await api('/auth/telegram', {});
     if (!button.isConnected || !modal.open) return;
-    await openModal(`<h2 id="modal-title">Подтверди вход</h2>
+    await openAccountModal(`<h2 id="modal-title">Подтверди вход</h2>
       <p>Открой бота NOCT, нажми «Старт» и отправь ему этот код. Затем вернись в эту вкладку.</p>
       <div class="account-login-code">
-        <output id="account-login-code">${escapeHtml(login.code)}</output>
-        <button class="button secondary small" id="account-copy-code" type="button">Копировать</button>
+        <output class="noct-number" id="account-login-code">${escapeHtml(login.code)}</output>
+        <button class="noct-action" data-variant="secondary" id="account-copy-code" type="button">Копировать</button>
       </div>
-      <a class="button primary" href="${escapeHtml(login.url)}" target="_blank" rel="noopener noreferrer">
+      <a class="noct-action" href="${escapeHtml(login.url)}" target="_blank" rel="noopener noreferrer">
         ${symbol('telegram')} Открыть бота
       </a>
       <p id="account-login-status" role="status">Ждём подтверждения. Код действует 5 минут.</p>`);
@@ -584,7 +596,9 @@ async function beginAccountLogin(button) {
   } catch (error) {
     if (button.isConnected) {
       button.disabled = false;
-      $('#account-feedback').textContent = error.code === 'telegram_bot_unavailable'
+      button.removeAttribute('aria-busy');
+      feedback.classList.add('noct-error');
+      feedback.textContent = error.code === 'telegram_bot_unavailable'
         ? 'Бот NOCT временно недоступен. Попробуй ещё раз позже.'
         : 'Не удалось начать вход. Проверь подключение и попробуй ещё раз.';
     }
@@ -620,7 +634,9 @@ modalContent.addEventListener('click', async event => {
   } catch {
     if (button.isConnected) {
       button.disabled = false;
-      $('#account-feedback').textContent = 'Не удалось выйти. Попробуй ещё раз.';
+      const feedback = $('#account-feedback');
+      feedback.classList.add('noct-error');
+      feedback.textContent = 'Не удалось выйти. Попробуй ещё раз.';
     }
   }
 });

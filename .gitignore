@@ -6,3 +6,6 @@ data/
 *.sqlite*
 *.session*
 *.log
+web/.next/
+web/next-env.d.ts
+web/*.tsbuildinfo

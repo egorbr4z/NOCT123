@@ -28,3 +28,14 @@ npm start
 Настройки живого каталога хранятся в `noct-backend/.env`. Скопируйте [шаблон](noct-backend/.env.example) по [инструкции для Telegram](noct-backend/README.md#живой-каталог-telegram-без-оплаты).
 
 Параметры оплаты Anore, выдачи Portals и развёртывания описаны в [инструкции бэкенда](noct-backend/README.md).
+
+## Витрина компонентов
+
+Запустите витрину из корня репозитория.
+
+```bash
+npm --prefix web ci
+npm --prefix web run dev -- --port 3001
+```
+
+Откройте `http://127.0.0.1:3001/dev/ui`. Витрина работает отдельно от магазина и использует общие CSS-токены и стили компонентов из `frontend/`. Правила оформления описаны в [DESIGN.md](DESIGN.md).
