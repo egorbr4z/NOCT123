@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { test } from 'node:test';
 import { createApi } from '../src/server.mjs';
-import { registerTelegramBot, telegramBotConfig } from '../src/telegram-bot.mjs';
+import { createTelegramBot, registerTelegramBot, telegramBotConfig } from '../src/telegram-bot.mjs';
 
 const origin = 'https://noct.example:2053';
 const botToken = '123456789:' + 'A'.repeat(35);
@@ -174,4 +174,20 @@ test('optional bot setup registers the command menu only', async () => {
   assert.equal(await registerTelegramBot({ token: botToken }, fetcher), 'ExampleNoctBot');
   assert.deepEqual(calls.map(call => call.method), ['getMe', 'setMyCommands']);
   assert.deepEqual(calls[1].body.commands.map(command => command.command), ['start', 'account', 'help']);
+});
+
+test('sign-in does not offer a link while a different service owns the bot webhook', async () => {
+  let webhook = 'https://other.example/bot';
+  const methods = [];
+  const bot = createTelegramBot(config, { fetcher: async url => {
+    const method = new URL(url).pathname.split('/').at(-1);
+    methods.push(method);
+    return ok(method === 'getWebhookInfo' ? { url: webhook } : { is_bot: true, username: 'ExampleNoctBot' });
+  } });
+
+  await assert.rejects(bot.username(), { code: 409 });
+  assert.deepEqual(methods, ['getWebhookInfo']);
+  webhook = '';
+  assert.equal(await bot.username(), 'ExampleNoctBot');
+  assert.deepEqual(methods, ['getWebhookInfo', 'getWebhookInfo', 'getMe']);
 });

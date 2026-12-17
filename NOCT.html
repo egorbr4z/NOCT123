@@ -1095,20 +1095,27 @@ async function api(path, body, key, signal) {
   return data;
 }
 
-async function readAccount() {
-  const state = await api('/account');
+function showAccountState(state) {
   accountToggle.hidden = !state.enabled;
   accountToggle.classList.toggle('signed-in', Boolean(state.account));
   accountToggle.setAttribute('aria-label', state.account ? 'Личный кабинет' : 'Войти через Telegram');
   return state;
 }
 
-async function openAccount(message = '') {
-  let state;
-  try { state = await readAccount(); }
-  catch { state = null; }
+async function readAccount() {
+  return showAccountState(await api('/account'));
+}
+
+async function openAccount(message = '', state = null) {
+  try { state ??= await readAccount(); }
+  catch { /* The same dialog lets the customer retry when the API is reachable. */ }
   const notice = message ? `<p role="status">${escapeHtml(message)}</p>` : '';
-  if (!state?.enabled) {
+  if (!state) {
+    return openModal(`<h2 id="modal-title">Личный кабинет</h2>
+      <p role="status">Не удалось загрузить личный кабинет.</p>
+      <button class="button primary" id="account-retry" type="button">Повторить</button>`);
+  }
+  if (!state.enabled) {
     return openModal('<h2 id="modal-title">Личный кабинет</h2><p>Вход временно недоступен. Попробуй позже.</p>');
   }
   if (!state.account) {
@@ -1118,7 +1125,7 @@ async function openAccount(message = '') {
   }
   const { name, username, telegramId } = state.account;
   const profileName = name || (username ? '@' + username : 'Аккаунт Telegram');
-  return openModal(`<h2 id="modal-title">Личный кабинет</h2>${notice}
+  return openModal(`<h2 id="modal-title">Личный кабинет</h2>
     <div class="account-profile">
       ${symbol('telegram')}
       <div><strong>${escapeHtml(profileName)}</strong>
@@ -1129,8 +1136,15 @@ async function openAccount(message = '') {
 }
 
 let loginPoll;
+let loginCheck;
+function stopAccountLogin() {
+  clearTimeout(loginPoll);
+  loginCheck?.abort();
+}
+
 async function beginAccountLogin(button) {
   button.disabled = true;
+  $('#account-feedback').textContent = 'Готовим вход через Telegram…';
   try {
     const login = await api('/auth/telegram', {});
     if (!button.isConnected || !modal.open) return;
@@ -1143,35 +1157,50 @@ async function beginAccountLogin(button) {
       <a class="button primary" href="${escapeHtml(login.url)}" target="_blank" rel="noopener noreferrer">
         ${symbol('telegram')} Открыть бота
       </a>
-      <p id="account-login-status" role="status">Код действует 5 минут.</p>`);
+      <p id="account-login-status" role="status">Ждём подтверждения. Код действует 5 минут.</p>`);
     const status = $('#account-login-status');
     if (!status || !modal.open) return;
-    clearTimeout(loginPoll);
+    stopAccountLogin();
+    const checkController = new AbortController();
+    loginCheck = checkController;
+    const expiresAt = Date.parse(login.expiresAt);
+    const active = () => status.isConnected && modal.open && !closingModal && !checkController.signal.aborted;
     async function check() {
-      if (!status.isConnected || !modal.open) return;
+      if (!active()) return;
       try {
-        const result = await api('/auth/telegram/complete', {});
-        if (!status.isConnected || !modal.open) return;
-        if (result.status === 'signed_in') return openAccount();
+        const result = await api('/auth/telegram/complete', {}, undefined, checkController.signal);
+        if (!active()) return;
+        if (result.status === 'signed_in') {
+          return openAccount('', showAccountState({ enabled: true, account: result.account }));
+        }
         if (result.status === 'expired') return openAccount('Запрос входа истёк. Начни вход заново.');
+        status.textContent = 'Ждём подтверждения. Код действует 5 минут.';
       } catch {
-        if (!status.isConnected) return;
+        if (!active()) return;
+        if (Date.now() >= expiresAt) return openAccount('Запрос входа истёк. Начни вход заново.');
         status.textContent = 'Связь с магазином прервалась. Проверяем вход ещё раз.';
       }
       loginPoll = setTimeout(check, 2000);
     }
     loginPoll = setTimeout(check, 1500);
-  } catch {
+  } catch (error) {
     if (button.isConnected) {
       button.disabled = false;
-      $('#account-feedback').textContent = 'Связь с ботом временно недоступна. Попробуй ещё раз.';
+      $('#account-feedback').textContent = error.code === 'telegram_bot_unavailable'
+        ? 'Бот NOCT временно недоступен. Попробуй ещё раз позже.'
+        : 'Не удалось начать вход. Проверь подключение и попробуй ещё раз.';
     }
   }
 }
 
-modal.addEventListener('close', () => clearTimeout(loginPoll));
+modal.addEventListener('close', stopAccountLogin);
 accountToggle.addEventListener('click', () => openAccount());
 modalContent.addEventListener('click', async event => {
+  const retry = event.target.closest('#account-retry');
+  if (retry) {
+    retry.disabled = true;
+    return openAccount();
+  }
   const connect = event.target.closest('#account-connect');
   if (connect) return beginAccountLogin(connect);
   const copy = event.target.closest('#account-copy-code');
@@ -1207,7 +1236,7 @@ async function initializeAccount() {
     await openAccount();
     return;
   }
-  await readAccount().catch(() => {});
+  await readAccount().catch(() => { accountToggle.hidden = false; });
 }
 window.addEventListener('pageshow', event => {
   if (event.persisted) void readAccount().catch(() => {});

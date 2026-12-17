@@ -103,17 +103,22 @@ export function createTelegramBot({ origin, token }, { fetcher = fetch, accounts
   const call = botApi(token, fetcher, signal);
   let task;
   let usernameRequest;
+  let preparation;
+
+  function prepare() {
+    preparation ??= preparePolling(call, origin).catch(error => {
+      preparation = undefined;
+      throw error;
+    });
+    return preparation;
+  }
 
   async function poll() {
-    let ready = false;
     let offset;
     let unsent;
     while (!signal.aborted) {
       try {
-        if (!ready) {
-          await preparePolling(call, origin);
-          ready = true;
-        }
+        await prepare();
         const updates = await call('getUpdates', { offset, timeout: 25, allowed_updates: ['message'] }, 35_000);
         if (!Array.isArray(updates)) throw new Error('Telegram returned invalid bot updates');
         if (!updates.length) offset = undefined;
@@ -134,7 +139,7 @@ export function createTelegramBot({ origin, token }, { fetcher = fetch, accounts
       } catch (error) {
         if (signal.aborted) return;
         console.warn('Telegram bot:', error.message);
-        if (error.code === 401 || (!ready && error.code === 409)) return;
+        if (error.code === 401) return;
         const delay = Number.isSafeInteger(error.retryAfter) ? Math.min(error.retryAfter, 86_400) * 1000 : 0;
         await sleep(Math.max(5000, delay), undefined, { signal, ref: false }).catch(() => {});
       }
@@ -142,7 +147,8 @@ export function createTelegramBot({ origin, token }, { fetcher = fetch, accounts
   }
 
   return {
-    username() {
+    async username() {
+      await prepare();
       usernameRequest ??= call('getMe').then(bot => {
         if (!bot?.is_bot || !/^[A-Za-z0-9_]{5,32}$/.test(bot.username ?? '')) {
           throw new Error('Telegram did not return a bot username');
