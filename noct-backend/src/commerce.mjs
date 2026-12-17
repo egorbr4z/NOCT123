@@ -4,7 +4,7 @@ import { paymentIdPattern } from './anore.mjs';
 const leaseMs = 60_000;
 const result = (status, error) => ({ status, body: { error } });
 
-export function createCommerce(db, { gateway, marketplace, demo = false, now = Date.now }) {
+export function createCommerce(db, { gateway, marketplace, demo = false, now = Date.now, onListingSold }) {
   const pollMs = demo ? 1000 : 15_000;
   const telegram = marketplace.source === 'Telegram';
   const prefix = telegram ? 'telegram:' : 'portals:';
@@ -33,6 +33,7 @@ export function createCommerce(db, { gateway, marketplace, demo = false, now = D
       reason TEXT,
       timestamp INTEGER NOT NULL
     ) STRICT;
+    CREATE INDEX IF NOT EXISTS checkout_events_by_order ON checkout_events(order_id, seq);
     CREATE TRIGGER IF NOT EXISTS checkout_insert_event AFTER INSERT ON checkout
     BEGIN
       INSERT INTO checkout_events(order_id,state,reason,timestamp)
@@ -51,17 +52,25 @@ export function createCommerce(db, { gateway, marketplace, demo = false, now = D
   const quoteRow = db.prepare('SELECT quote, request_body FROM gift_orders WHERE id = ?');
   const add = db.prepare(`INSERT INTO checkout(order_id,state,next_at,updated_at)
     VALUES(?, 'payment_starting', ?, ?) ON CONFLICT(order_id) DO NOTHING`);
+  const activeHold = `state IN ('queued', 'purchasing', 'purchased', 'sending', 'delivering') OR
+    (state IN ('payment_starting', 'payment_pending') AND json_extract(quote, '$.expiresAt') > ?) OR
+    (state = 'needs_review' AND reason IN ('purchase_result_unknown', 'purchasing_interrupted'))`;
   const claimTelegramLot = db.prepare(`INSERT INTO telegram_checkout_lots VALUES (?, ?)
     ON CONFLICT(listing_id) DO UPDATE SET order_id = excluded.order_id
     WHERE NOT EXISTS (
       SELECT 1 FROM checkout JOIN gift_orders ON gift_orders.id = checkout.order_id
-      WHERE checkout.order_id = telegram_checkout_lots.order_id AND (
-        state IN ('queued', 'purchasing') OR
-        (state IN ('payment_starting', 'payment_pending') AND json_extract(quote, '$.expiresAt') > ?) OR
-        (state = 'needs_review' AND reason IN ('purchase_result_unknown', 'purchasing_interrupted'))
-      )
+      WHERE checkout.order_id = telegram_checkout_lots.order_id AND (${activeHold})
     )`);
   const readTelegramClaim = db.prepare('SELECT order_id FROM telegram_checkout_lots WHERE listing_id = ?');
+  const activeTelegramClaim = db.prepare(`SELECT 1 FROM telegram_checkout_lots AS l
+    JOIN checkout AS c ON c.order_id = l.order_id JOIN gift_orders AS o ON o.id = c.order_id
+    WHERE l.listing_id = ? AND (${activeHold})`);
+  const activePortalsHold = db.prepare(`SELECT checkout.order_id FROM checkout JOIN gift_orders ON gift_orders.id = checkout.order_id
+    WHERE json_extract(quote, '$.listingId') = ? AND (${activeHold}) LIMIT 1`);
+  const laterPortalsClaim = db.prepare(`SELECT 1 FROM checkout JOIN gift_orders ON gift_orders.id = checkout.order_id
+    WHERE json_extract(quote, '$.listingId') = ?
+      AND (SELECT min(seq) FROM checkout_events WHERE order_id = checkout.order_id) >
+        (SELECT min(seq) FROM checkout_events WHERE order_id = ?) LIMIT 1`);
   const update = db.prepare(`UPDATE checkout SET state = ?,
     provider_id = coalesce(?,provider_id), payment_url = coalesce(?,payment_url),
     withdrawal_id = coalesce(?,withdrawal_id), refund_id = coalesce(?,refund_id),
@@ -132,12 +141,14 @@ export function createCommerce(db, { gateway, marketplace, demo = false, now = D
 
   function addCheckout(id, quote) {
     const time = now();
-    if (!telegram) return add.run(id, time, time).changes;
+    const expiresAfter = new Date(time).toISOString();
     db.exec('BEGIN IMMEDIATE');
     let commit = false;
     try {
+      const current = !telegram && activePortalsHold.get(quote.listingId, expiresAfter);
+      if (current && current.order_id !== id) return -1;
       const inserted = add.run(id, time, time).changes;
-      if (inserted && !claimTelegramLot.run(quote.listingId, id, new Date(time).toISOString()).changes) return -1;
+      if (telegram && inserted && !claimTelegramLot.run(quote.listingId, id, expiresAfter).changes) return -1;
       commit = true;
       return inserted;
     } finally {
@@ -206,7 +217,9 @@ export function createCommerce(db, { gateway, marketplace, demo = false, now = D
   async function purchase(row) {
     const quote = JSON.parse(row.quote);
     if (!quote.listingId.startsWith(prefix)) return review(row, 'marketplace_configuration_changed');
-    if (telegram && readTelegramClaim.get(quote.listingId)?.order_id !== row.order_id) {
+    const reassigned = telegram ? readTelegramClaim.get(quote.listingId)?.order_id !== row.order_id :
+      laterPortalsClaim.get(quote.listingId, row.order_id);
+    if (reassigned) {
       return review(row, 'listing_checkout_reassigned', true);
     }
     const id = quote.listingId.slice(prefix.length);
@@ -232,9 +245,15 @@ export function createCommerce(db, { gateway, marketplace, demo = false, now = D
     const claimed = { ...row, state: 'purchasing' };
     try {
       if (telegram) {
-        if (await marketplace.buyForRecipient(telegramForm)) transition(claimed, 'delivered');
+        if (await marketplace.buyForRecipient(telegramForm)) {
+          transition(claimed, 'delivered');
+          onListingSold?.(quote.listingId);
+        }
         else review(claimed, 'purchase_result_unknown');
-      } else if (await marketplace.buy(id, current.priceTon)) transition(claimed, 'purchased');
+      } else if (await marketplace.buy(id, current.priceTon)) {
+        transition(claimed, 'purchased');
+        onListingSold?.(quote.listingId);
+      }
       else review(claimed, 'purchase_rejected', true);
     } catch {
       review(claimed, 'purchase_result_unknown');
@@ -325,6 +344,7 @@ export function createCommerce(db, { gateway, marketplace, demo = false, now = D
   }
   return {
     start, webhook, work, refund,
+    holdsListing: id => Boolean((telegram ? activeTelegramClaim : activePortalsHold).get(id, new Date(now()).toISOString())),
     orderStatus: id => view(get.get(id)),
     reviewStatus(id) {
       const row = get.get(id);

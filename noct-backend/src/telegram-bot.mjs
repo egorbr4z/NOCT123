@@ -47,10 +47,10 @@ function commandReply(origin, update, accounts) {
   }
   const command = /^\/(start|account|help)(?:@[A-Za-z0-9_]+)?(?:\s|$)/.exec(textInput)?.[1];
   if (!command) return null;
-  const catalog = { text: 'Открыть каталог', url: origin + '/#gifts' };
-  const account = { text: 'Личный кабинет', url: origin + '/?account=open' };
+  const catalog = { text: 'Посмотреть подборку', url: origin + '/#gifts' };
+  const account = { text: 'Личный кабинет', url: origin + '/account' };
   const text = {
-    start: 'NOCT — магазин коллекционных подарков Telegram за рубли. Открой каталог или войди в личный кабинет.',
+    start: 'NOCT — магазин коллекционных подарков Telegram за рубли. Весь каталог доступен в личном кабинете.',
     account: 'Открой личный кабинет и подтверди вход через Telegram на сайте NOCT.',
     help: 'Для входа открой личный кабинет на сайте NOCT и выбери «Войти через Telegram».'
   }[command];

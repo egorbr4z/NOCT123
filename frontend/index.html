@@ -14,6 +14,7 @@
   <link rel="stylesheet" href="noct-tokens.css">
   <link rel="stylesheet" href="noct-ui.css">
   <link rel="stylesheet" href="style.css">
+  <script>if (/^\/account\/?$/.test(location.pathname)) document.documentElement.dataset.accountPage = '';</script>
   <script src="app.js" defer></script>
 </head>
 <body>
@@ -25,9 +26,9 @@
         <a href="#usernames" class="nav-names">Юзернеймы</a>
       </nav>
       <div class="header-actions">
-        <button class="exchange" id="exchange" type="button" aria-label="Курс Toncoin"><span class="coin" data-icon="ton"></span><span id="quote">TON / ₽</span><i class="quote-state" id="quote-state"></i></button>
-        <button class="icon-button saved-toggle" id="saved-toggle" type="button" aria-label="Избранное" aria-pressed="false"><span data-icon="heart"></span></button>
-        <button class="icon-button account-toggle" id="account-toggle" type="button" aria-label="Войти через Telegram" hidden><span data-icon="user"></span></button>
+        <button class="exchange" id="exchange" type="button" aria-label="Курс Toncoin"><span class="coin" data-icon="ton"></span><span class="quote-value"><span class="quote-unit" hidden>1 TON = </span><span id="quote">TON / ₽</span></span><i class="quote-state" id="quote-state"></i></button>
+        <button class="icon-button saved-toggle" id="saved-toggle" type="button" aria-label="Избранное" aria-pressed="false" hidden><span data-icon="heart"></span></button>
+        <button class="icon-button account-toggle" id="account-toggle" type="button" aria-label="Личный кабинет"><span data-icon="user"></span></button>
       </div>
     </div>
   </header>
@@ -57,26 +58,12 @@
     <section class="catalog wrap noct-theme" id="gifts" aria-labelledby="gift-title">
       <div class="section-head">
         <div>
-          <h2 id="gift-title">Каталог подарков</h2>
-          <p id="catalog-note" role="status">Загружаем подарки…</p>
+          <h2 id="gift-title">Подборка подарков</h2>
+          <p id="preview-status" role="status">Загружаем подборку…</p>
         </div>
-        <button class="noct-action all-button" data-variant="secondary" id="show-all" type="button" hidden>Все подарки</button>
+        <a class="noct-action" data-variant="secondary" href="/account">Весь каталог</a>
       </div>
-      <div class="toolbar">
-        <div class="catalog-controls">
-          <label class="search"><span data-icon="search"></span><input id="search" type="search" placeholder="Поиск подарков" aria-label="Поиск подарков"></label>
-          <label class="sort"><span data-icon="sort"></span><select id="sort" aria-label="Сортировка"><option value="featured">Подборка</option><option value="name">По названию</option><option value="serial">По номеру</option></select><span class="chevron" data-icon="chevron"></span></label>
-        </div>
-      </div>
-      <div id="catalog-results">
-        <div class="gift-grid" id="gift-grid"></div>
-        <div class="gift-grid" id="catalog-skeleton" aria-hidden="true"></div>
-        <div class="catalog-tail" id="catalog-tail" hidden>
-          <span id="catalog-progress" role="status"></span>
-          <button class="noct-action" data-variant="secondary" id="catalog-retry" type="button" hidden>Повторить</button>
-        </div>
-        <p class="empty" id="empty" role="status" hidden></p>
-      </div>
+      <div class="gift-grid" id="preview-grid"></div>
     </section>
 
     <section class="wrap usernames" id="usernames" aria-labelledby="name-title">
@@ -94,11 +81,58 @@
       </div>
     </section>
   </main>
+  <main class="noct-theme" id="account-view" aria-labelledby="account-title" hidden>
+    <div class="wrap account-shell">
+      <div class="account-heading">
+        <h1 id="account-title">Личный кабинет</h1>
+        <button class="noct-action" data-variant="secondary" id="account-logout" type="button" hidden>Выйти</button>
+      </div>
+      <p class="noct-muted" id="account-page-status" role="status">Загружаем кабинет…</p>
+      <button class="noct-action" id="account-page-connect" type="button" hidden><span data-icon="telegram"></span> Войти через Telegram</button>
+      <div class="account-summary" id="account-summary" hidden>
+        <section class="noct-card account-overview" aria-labelledby="profile-title">
+          <h2 id="profile-title">Профиль</h2>
+          <strong id="account-profile-name"></strong>
+          <p class="noct-muted" id="account-profile-detail"></p>
+        </section>
+        <section class="noct-card account-overview" aria-labelledby="balance-title">
+          <h2 id="balance-title">Баланс</h2>
+          <strong class="noct-number" id="account-balance"></strong>
+          <p class="noct-muted">Пополнение пока недоступно.</p>
+        </section>
+      </div>
+    </div>
+    <section class="catalog wrap" id="account-gifts" aria-labelledby="account-gift-title" hidden>
+      <div class="section-head">
+        <div>
+          <h2 id="account-gift-title">Каталог подарков</h2>
+          <p id="catalog-note" role="status"></p>
+          <p class="catalog-freshness" id="catalog-freshness"></p>
+        </div>
+        <button class="noct-action" data-variant="secondary" id="catalog-refresh" type="button">Обновить</button>
+      </div>
+      <div class="toolbar">
+        <div class="catalog-controls">
+          <label class="search"><span data-icon="search"></span><input id="search" type="search" placeholder="Поиск подарков" aria-label="Поиск подарков"></label>
+          <label class="sort"><span data-icon="sort"></span><select id="sort" aria-label="Сортировка"><option value="featured">По умолчанию</option><option value="name">По названию</option><option value="serial">По номеру</option></select><span class="chevron" data-icon="chevron"></span></label>
+        </div>
+      </div>
+      <div id="catalog-results">
+        <div class="gift-grid" id="gift-grid"></div>
+        <div class="gift-grid" id="catalog-skeleton" aria-hidden="true"></div>
+        <div class="catalog-tail" id="catalog-tail" hidden>
+          <span id="catalog-progress" role="status"></span>
+          <button class="noct-action" data-variant="secondary" id="catalog-retry" type="button" hidden>Повторить</button>
+        </div>
+        <p class="empty" id="empty" role="status" hidden></p>
+      </div>
+    </section>
+  </main>
   <footer class="footer">
     <div class="wrap footer-inner">
       <a class="brand" href="#top" aria-label="NOCT, наверх"><span class="mark" data-icon="star"></span>NOCT</a>
       <a href="#gifts" id="last-order" hidden>Последний заказ</a>
-      <nav aria-label="Разделы в подвале"><a href="#gifts">NFT-подарки</a><a href="#usernames">Юзернеймы</a></nav>
+      <nav aria-label="Разделы в подвале"><a class="footer-gifts" href="#gifts">NFT-подарки</a><a class="footer-names" href="#usernames">Юзернеймы</a></nav>
     </div>
   </footer>
 

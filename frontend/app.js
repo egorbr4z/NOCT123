@@ -32,6 +32,9 @@ const gifts = [
   { slug: 'snakebox-175486', name: 'Snake Box', serial: 175486, category: 'characters' }
 ];
 const $ = selector => document.querySelector(selector);
+const accountPage = 'accountPage' in document.documentElement.dataset;
+const accountUrl = location.protocol === 'file:' ? 'http://127.0.0.1:3000/account' : '/account';
+const previewGrid = $('#preview-grid');
 const grid = $('#gift-grid');
 const catalogResults = $('#catalog-results');
 const catalogSkeleton = $('#catalog-skeleton');
@@ -40,7 +43,9 @@ const sort = $('#sort');
 const empty = $('#empty');
 const savedToggle = $('#saved-toggle');
 const accountToggle = $('#account-toggle');
-const showAll = $('#show-all');
+const accountCatalog = $('#account-gifts');
+const catalogFreshness = $('#catalog-freshness');
+const catalogRefresh = $('#catalog-refresh');
 const catalogTail = $('#catalog-tail');
 const catalogProgress = $('#catalog-progress');
 const catalogRetry = $('#catalog-retry');
@@ -59,7 +64,8 @@ const officialArtwork = slug => `assets/${slug}.webp`;
 let shopGifts = [];
 let remoteCatalog = false;
 let feed;
-let showAllGifts = false;
+let accountLoaded = false;
+let previewGifts = [];
 let savedOnly = false;
 let catalogRevision = 0;
 let closingModal = false;
@@ -184,6 +190,7 @@ setPaused(paused, false);
 
 function updateScrollEffects() {
   scrollFrame = 0;
+  if (accountPage) return;
   const height = window.innerHeight;
   const headerBottom = header.getBoundingClientRect().bottom;
   const nearEnd = window.scrollY + height >= document.documentElement.scrollHeight - 3;
@@ -243,22 +250,20 @@ catalogSkeleton.innerHTML = Array.from({ length: 4 }, () => `<div class="noct-ca
   <div class="gift-info"><span class="noct-skeleton"></span><span class="noct-skeleton"></span></div>
 </div>`).join('');
 
-const giftCard = (gift, index, stagger = true) => `<article class="noct-card gift-card"${stagger && index < 12 ? ` data-enter style="--gift-delay:${index * 30}ms"` : ''}>
+const giftCard = (gift, index, stagger = true, favorites = true) => `<article class="noct-card gift-card"${stagger && index < 12 ? ` data-enter style="--gift-delay:${index * 30}ms"` : ''}>
     <button class="gift-open" type="button" data-open-gift="${gift.slug}" aria-label="Открыть ${escapeHtml(gift.name)} №${gift.serial}">
       ${picture(gift)}
       <span class="gift-info"><span class="gift-name">${escapeHtml(gift.name)}</span><span class="gift-serial noct-number">#${gift.serial}</span>
-      ${Number.isSafeInteger(gift.amountRubKopecks) ? `<strong class="listing-price noct-number">${gift.checkout ? '' : '≈ '}${money(gift.amountRubKopecks)}</strong>` : ''}</span>
+      ${Number.isSafeInteger(gift.amountRubKopecks) ? `<strong class="listing-price noct-number">${gift.estimated ? '≈ ' : ''}${money(gift.amountRubKopecks)}</strong>` : ''}</span>
     </button>
-    <button class="icon-button favorite" type="button" aria-label="Избранное: ${escapeHtml(gift.name)}" aria-pressed="${favoriteSlugs.has(gift.slug)}" data-favorite="${gift.slug}">${symbol('heart')}</button>
+    ${favorites ? `<button class="icon-button favorite" type="button" aria-label="Избранное: ${escapeHtml(gift.name)}" aria-pressed="${favoriteSlugs.has(gift.slug)}" data-favorite="${gift.slug}">${symbol('heart')}</button>` : ''}
   </article>`;
 
 async function renderGifts(animate = true, initialPage) {
   const revision = ++catalogRevision;
   const query = search.value.trim().toLowerCase().replace(/^#/, '');
-  const inDefaultView = !savedOnly && !query && sort.value === 'featured';
   savedToggle.setAttribute('aria-pressed', String(savedOnly));
-  $('#gift-title').textContent = savedOnly ? 'Избранное' : 'Каталог подарков';
-  showAll.textContent = showAllGifts && inDefaultView ? 'Подборка' : 'Все подарки';
+  $('#account-gift-title').textContent = savedOnly ? 'Избранное' : 'Каталог подарков';
   if (animate) {
     await fade(catalogResults, 0, 150);
     if (revision !== catalogRevision) return;
@@ -276,11 +281,9 @@ async function renderGifts(animate = true, initialPage) {
     return (!savedOnly || favoriteSlugs.has(gift.slug)) && label.includes(query.replace('’', "'"));
   });
   if (sorters[sort.value]) filtered.sort(sorters[sort.value]);
-  const visible = showAllGifts || !inDefaultView ? filtered : filtered.slice(0, 4);
-  grid.innerHTML = visible.map((gift, index) => giftCard(gift, index)).join('');
+  grid.innerHTML = filtered.map((gift, index) => giftCard(gift, index)).join('');
   handleArtwork(grid);
-  empty.hidden = visible.length > 0 || !shopGifts.length;
-  empty.textContent = savedOnly && !favoriteSlugs.size ? 'Здесь появятся подарки, отмеченные сердцем.' : 'Подарки по этим условиям не найдены.';
+  showCatalogEmpty(filtered.length);
   if (animate) await fade(catalogResults, 1, 250);
 }
 
@@ -370,7 +373,7 @@ function giftDetail(gift, actions = '') {
     <div class="gift-detail-info">
       ${price || gift.priceTon ? `<div class="gift-detail-price">
         <span class="detail-muted">Цена лота</span>
-        ${price ? `<strong class="noct-number" data-total>${!gift.checkout ? '≈ ' : ''}${money(gift.amountRubKopecks)}</strong>` : ''}
+        ${price ? `<strong class="noct-number" data-total>${gift.estimated ? '≈ ' : ''}${money(gift.amountRubKopecks)}</strong>` : ''}
         ${gift.priceTon ? `<span class="noct-number">${escapeHtml(gift.priceTon)} TON</span>` : ''}
       </div>` : ''}
       ${actions}
@@ -382,8 +385,9 @@ function giftDetail(gift, actions = '') {
 
 function openGift(gift, trigger) {
   const previewOrigin = trigger?.querySelector('.gift-picture')?.getBoundingClientRect();
-  if (gift.checkout) return openCheckout(gift, previewOrigin);
-  return openModal(giftDetail(gift), { themed: true, previewOrigin });
+  if (accountPage && gift.checkout) return openCheckout(gift, previewOrigin);
+  const action = accountPage ? '' : `<a class="noct-action" href="${accountUrl}">Перейти в полный каталог</a>`;
+  return openModal(giftDetail(gift, action), { themed: true, previewOrigin });
 }
 
 grid.addEventListener('pointermove', event => {
@@ -393,6 +397,12 @@ grid.addEventListener('pointermove', event => {
   const bounds = card.getBoundingClientRect();
   card.style.setProperty('--spot-x', `${event.clientX - bounds.left}px`);
   card.style.setProperty('--spot-y', `${event.clientY - bounds.top}px`);
+});
+
+previewGrid.addEventListener('click', event => {
+  const trigger = event.target.closest('[data-open-gift]');
+  const gift = trigger && previewGifts.find(item => item.slug === trigger.dataset.openGift);
+  if (gift) openGift(gift, trigger);
 });
 
 grid.addEventListener('click', event => {
@@ -423,19 +433,12 @@ grid.addEventListener('click', event => {
 
 search.addEventListener('input', () => renderGifts());
 sort.addEventListener('change', () => renderGifts());
-showAll.addEventListener('click', () => {
-  showAllGifts = !(showAllGifts && !savedOnly && !search.value && sort.value === 'featured');
-  savedOnly = false;
-  search.value = '';
-  sort.value = 'featured';
-  renderGifts();
-});
 savedToggle.addEventListener('click', () => {
   savedOnly = !savedOnly;
   search.value = '';
   sort.value = 'featured';
   renderGifts();
-  $('#gifts').scrollIntoView();
+  accountCatalog.scrollIntoView();
 });
 
 $('#close-modal').addEventListener('click', closeModal);
@@ -526,9 +529,8 @@ async function api(path, body, key, signal) {
 }
 
 function showAccountState(state) {
-  accountToggle.hidden = !state.enabled;
   accountToggle.classList.toggle('signed-in', Boolean(state.account));
-  accountToggle.setAttribute('aria-label', state.account ? 'Личный кабинет' : 'Войти через Telegram');
+  accountToggle.setAttribute('aria-label', state.enabled && !state.account ? 'Войти через Telegram' : 'Личный кабинет');
   return state;
 }
 
@@ -553,24 +555,49 @@ async function openAccount(message = '', state = null) {
       <p class="noct-error" role="status">Не удалось загрузить личный кабинет.</p>
       <button class="noct-action" id="account-retry" type="button">Повторить</button>`);
   }
+  if (state.account || state.demoAccess) {
+    if (!accountPage) return location.assign(accountUrl);
+    showAccountPage(state);
+    if (modal.open) await closeModal();
+    return;
+  }
   if (!state.enabled) {
     return openAccountModal('<h2 id="modal-title">Личный кабинет</h2><p>Вход временно недоступен. Попробуй позже.</p>');
   }
-  if (!state.account) {
-    return openAccountModal(`<h2 id="modal-title">Личный кабинет</h2>${notice}
-      <button class="noct-action" id="account-connect" type="button">${symbol('telegram')} Войти через Telegram</button>
-      <p id="account-feedback" role="status"></p>`);
-  }
-  const { name, username, telegramId } = state.account;
-  const profileName = name || (username ? '@' + username : 'Аккаунт Telegram');
-  return openAccountModal(`<h2 id="modal-title">Личный кабинет</h2>
-    <div class="noct-card account-profile">
-      ${symbol('telegram')}
-      <div><strong>${escapeHtml(profileName)}</strong>
-        <small>${name && username ? '@' + escapeHtml(username) + ' · ' : ''}Telegram ID <span class="noct-number">${escapeHtml(telegramId)}</span></small></div>
-    </div>
-    <button class="noct-action" data-variant="secondary" id="account-logout" type="button">Выйти</button>
+  return openAccountModal(`<h2 id="modal-title">Личный кабинет</h2>${notice}
+    <button class="noct-action" id="account-connect" type="button">${symbol('telegram')} Войти через Telegram</button>
     <p id="account-feedback" role="status"></p>`);
+}
+
+function showAccountPage(state, message = '') {
+  const profile = state?.account;
+  const access = Boolean(profile || state?.demoAccess);
+  $('#account-summary').hidden = !access;
+  accountCatalog.hidden = !access;
+  savedToggle.hidden = !access;
+  $('#account-logout').hidden = !profile;
+  $('#account-page-connect').hidden = access || state?.enabled === false;
+  const notice = $('#account-page-status');
+  notice.textContent = message || (access ? '' : state?.enabled === false ? 'Вход временно недоступен.' :
+    'Войди через Telegram, чтобы открыть полный каталог и баланс.');
+  notice.hidden = !notice.textContent;
+  if (!access) {
+    if (accountLoaded) {
+      accountLoaded = false;
+      stopFeed();
+      shopGifts = [];
+      grid.replaceChildren();
+    }
+    return;
+  }
+  $('#account-profile-name').textContent = profile ? profile.name || (profile.username ? '@' + profile.username : 'Аккаунт Telegram') : 'Деморежим';
+  $('#account-profile-detail').textContent = profile ?
+    [profile.username && '@' + profile.username, 'Telegram ID ' + profile.telegramId].filter(Boolean).join(' · ') : 'Заказы и платежи тестовые.';
+  $('#account-balance').textContent = money(state.balanceRubKopecks ?? 0);
+  if (!accountLoaded) {
+    accountLoaded = true;
+    void loadCatalog();
+  }
 }
 
 let loginPoll;
@@ -612,7 +639,7 @@ async function beginAccountLogin(button) {
         const result = await api('/auth/telegram/complete', {}, undefined, checkController.signal);
         if (!active()) return;
         if (result.status === 'signed_in') {
-          return openAccount('', showAccountState({ enabled: true, account: result.account }));
+          return openAccount('', showAccountState({ enabled: true, account: result.account, balanceRubKopecks: result.balanceRubKopecks }));
         }
         if (result.status === 'expired') return openAccount('Запрос входа истёк. Начни вход заново.');
         status.textContent = 'Ждём подтверждения. Код действует 5 минут.';
@@ -656,19 +683,20 @@ modalContent.addEventListener('click', async event => {
     }
     return;
   }
-  const button = event.target.closest('#account-logout');
-  if (!button) return;
+});
+
+$('#account-page-connect').addEventListener('click', () => openAccount());
+$('#account-logout').addEventListener('click', async event => {
+  const button = event.currentTarget;
   button.disabled = true;
   try {
     await api('/auth/logout', {});
-    await openAccount('Ты вышел из аккаунта.');
+    location.replace('/');
   } catch {
-    if (button.isConnected) {
-      button.disabled = false;
-      const feedback = $('#account-feedback');
-      feedback.classList.add('noct-error');
-      feedback.textContent = 'Не удалось выйти. Попробуй ещё раз.';
-    }
+    button.disabled = false;
+    const notice = $('#account-page-status');
+    notice.hidden = false;
+    notice.textContent = 'Не удалось выйти. Попробуй ещё раз.';
   }
 });
 
@@ -676,15 +704,24 @@ async function initializeAccount() {
   const url = new URL(location.href);
   const action = url.searchParams.get('account');
   if (action === 'open') {
-    url.searchParams.delete('account');
-    history.replaceState(null, '', url.pathname + url.search + url.hash);
-    await openAccount();
+    location.replace('/account');
     return;
   }
-  await readAccount().catch(() => { accountToggle.hidden = false; });
+  if (!accountPage) {
+    await readAccount().catch(() => {});
+    return;
+  }
+  $('#account-view').hidden = false;
+  for (const brand of document.querySelectorAll('.brand')) brand.href = '/';
+  $('.nav-gifts').href = '#account-gifts';
+  $('.nav-names').href = '/#usernames';
+  $('.footer-gifts').href = '#account-gifts';
+  $('.footer-names').href = '/#usernames';
+  try { showAccountPage(await readAccount()); }
+  catch { showAccountPage(null, 'Не удалось загрузить кабинет. Попробуй войти ещё раз.'); }
 }
 window.addEventListener('pageshow', event => {
-  if (event.persisted) void readAccount().catch(() => {});
+  if (event.persisted) void initializeAccount();
 });
 
 const feedPageSize = 24;
@@ -773,26 +810,62 @@ function appendCatalogCards(state, items) {
 function parseCatalogItems(response) {
   const checkout = ['demo', 'live'].includes(response.mode);
   return response.items.map(item => ({
-    ...item, checkout, slug: item.sourceId ?? item.slug, source: response.source,
+    ...item, checkout, estimated: !checkout && !response.exactPreview, slug: item.sourceId ?? item.slug, source: response.source,
     amountRubKopecks: item.amountRubKopecks ?? item.estimatedPriceRubKopecks
   })).filter(item => /^[a-z0-9-]+$/.test(item.slug) && Number.isSafeInteger(item.serial) && typeof item.name === 'string');
 }
 
-function catalogNote(response, itemCount) {
-  $('#catalog-note').textContent = response.stale ? 'Показываем последнее обновление. Наличие и цена проверяются при заказе.' :
+async function loadPreview() {
+  const status = $('#preview-status');
+  if (location.protocol === 'file:') {
+    previewGifts = gifts.slice(0, 6);
+    previewGrid.innerHTML = previewGifts.map((gift, index) => giftCard(gift, index, true, false)).join('');
+    handleArtwork(previewGrid);
+    $('#gifts .noct-action').href = accountUrl;
+    status.textContent = 'Примеры подарков. Цены доступны в запущенном магазине.';
+    return;
+  }
+  try {
+    const response = await api('/catalog/preview');
+    previewGifts = parseCatalogItems(response).slice(0, 6);
+    previewGrid.innerHTML = previewGifts.map((gift, index) => giftCard(gift, index, true, false)).join('');
+    handleArtwork(previewGrid);
+    status.textContent = !previewGifts.length ? 'Подарки появятся после обновления каталога.' :
+      response.stale ? 'Подборка по последним доступным данным.' : 'От недорогих лотов до самых дорогих.';
+  } catch {
+    status.textContent = 'Подборка временно недоступна.';
+  }
+}
+
+function showCatalogEmpty(count, finished = true) {
+  empty.hidden = Boolean(count) || !finished;
+  empty.textContent = savedOnly && !favoriteSlugs.size ? 'Здесь появятся подарки, отмеченные сердцем.' :
+    savedOnly || search.value.trim() ? 'Подарки по этим условиям не найдены.' : 'Пока нет доступных подарков.';
+}
+
+function showCatalogTime(response) {
+  const time = response.observedAt && new Date(response.observedAt);
+  const timestamp = time && Number.isFinite(time.getTime()) ?
+    'Данные каталога на ' + new Intl.DateTimeFormat('ru-RU', { timeStyle: 'medium' }).format(time) : '';
+  if (catalogFreshness.textContent !== timestamp) catalogFreshness.textContent = timestamp;
+}
+
+function catalogNote(response) {
+  const note = response.stale ? 'Показываем последнее обновление. Наличие и цена проверяются при заказе.' :
     response.mode === 'demo' ? 'Деморежим. Покупки и доставка тестовые.' :
       response.mode === 'catalog' ? `Лоты ${response.source}. Оформление заказа пока недоступно.` :
-        !response.paginated && !itemCount ? 'Пока нет доступных подарков.' :
-          response.source === 'Fragment' ? 'Лоты Fragment. Рублёвые цены справочные.' : '';
+        response.source === 'Fragment' ? 'Лоты Fragment. Рублёвые цены справочные.' : '';
+  if ($('#catalog-note').textContent !== note) $('#catalog-note').textContent = note;
+  showCatalogTime(response);
 }
 
 function scheduleNextPage() {
   const state = feed;
-  if (!state || state.loading || state.finished || state.failed || state.timer) return;
+  if (!state || document.hidden || !accountLoaded || catalogRefreshing || state.loading || state.finished || state.failed || state.timer) return;
   if (catalogTail.getBoundingClientRect().top > innerHeight + 550) return;
   state.timer = setTimeout(() => {
     state.timer = undefined;
-    if (state === feed && catalogTail.getBoundingClientRect().top <= innerHeight + 550) void loadFeedPage(state);
+    if (state === feed && !document.hidden && catalogTail.getBoundingClientRect().top <= innerHeight + 550) void loadFeedPage(state);
   }, state.waiting ? 4000 : 0);
 }
 
@@ -805,14 +878,17 @@ async function loadFeedPage(state, initialPage) {
   catalogSkeleton.hidden = Boolean(state.gifts.size);
   grid.setAttribute('aria-busy', 'true');
   const params = new URLSearchParams({ q: state.query, sort: state.sort });
-  const fetchPage = () => api('/checkout/listings?' + params, undefined, undefined, state.abort.signal);
+  const fetchPage = () => readFullCatalog(params, state.abort.signal);
   try {
     if (state.favorites) {
       const slugs = [...favoriteSlugs].filter(slug => /^[a-z0-9]{1,80}-[1-9][0-9]{0,15}$/.test(slug));
       const items = [];
       for (let from = 0; from < slugs.length; from += feedPageSize) {
         params.set('slugs', slugs.slice(from, from + feedPageSize).join(','));
-        items.push(...parseCatalogItems(await fetchPage()));
+        const response = await fetchPage();
+        if (feed !== state) return;
+        catalogNote(response);
+        items.push(...parseCatalogItems(response));
       }
       if (feed !== state) return;
       if (sorters[state.sort]) items.sort(sorters[state.sort]);
@@ -822,7 +898,7 @@ async function loadFeedPage(state, initialPage) {
       if (state.cursor) params.set('cursor', state.cursor);
       const response = initialPage ?? await fetchPage();
       if (feed !== state) return;
-      catalogNote(response, response.items.length);
+      catalogNote(response);
       appendCatalogCards(state, parseCatalogItems(response));
       state.cursor = response.nextCursor;
       state.waiting = response.waiting;
@@ -830,11 +906,10 @@ async function loadFeedPage(state, initialPage) {
     }
     catalogProgress.textContent = state.waiting && !state.gifts.size ? 'Ждём загрузки каталога…' : '';
     catalogTail.hidden = state.finished;
-    empty.hidden = Boolean(state.gifts.size) || !state.finished;
-    empty.textContent = state.favorites && !favoriteSlugs.size ? 'Здесь появятся подарки, отмеченные сердцем.' :
-      state.favorites || state.query ? 'Подарки по этим условиям не найдены.' : 'Пока нет доступных подарков.';
+    showCatalogEmpty(state.gifts.size, state.finished);
   } catch (error) {
     if (feed !== state || state.abort.signal.aborted) return;
+    if (error.status === 401) return requireAccount();
     state.failed = true;
     catalogProgress.textContent = messages[error.code] ?? 'Не удалось загрузить подарки.';
     catalogRetry.hidden = false;
@@ -848,11 +923,16 @@ async function loadFeedPage(state, initialPage) {
   }
 }
 
-function startFeed(options, initialPage) {
+function stopFeed() {
   clearTimeout(feed?.timer);
   feed?.abort.abort();
+  feed = undefined;
   pageObserver.disconnect();
   catalogPages.clear();
+}
+
+function startFeed(options, initialPage) {
+  stopFeed();
   grid.classList.remove('gift-grid');
   grid.replaceChildren();
   empty.hidden = true;
@@ -861,55 +941,171 @@ function startFeed(options, initialPage) {
   void loadFeedPage(feed, initialPage);
 }
 
-catalogRetry.addEventListener('click', () => { if (feed) void loadFeedPage(feed); });
+catalogRetry.addEventListener('click', () => { if (feed) void loadFeedPage(feed); else void loadCatalog(); });
+
+function readFullCatalog(params = new URLSearchParams(), signal) {
+  return api('/account/catalog?' + params, undefined, undefined, signal);
+}
+
+function requireAccount() {
+  showAccountState({ enabled: true, account: null });
+  showAccountPage({ enabled: true }, 'Сеанс закончился. Войди через Telegram ещё раз.');
+  if (modal.open) void closeModal();
+}
+
+let catalogLoading = false;
 
 async function loadCatalog() {
+  if (!accountLoaded || catalogLoading) return;
+  catalogLoading = true;
+  catalogRefresh.disabled = true;
   const note = $('#catalog-note');
-  showAll.hidden = true;
   note.textContent = 'Загружаем подарки…';
-  catalogSkeleton.hidden = false;
+  catalogSkeleton.hidden = Boolean(grid.childElementCount);
   grid.setAttribute('aria-busy', 'true');
   try {
-    let response;
-    try { response = await api('/checkout/listings'); }
-    catch (error) {
-      if (error.status !== 404) throw error;
-      response = await api('/listings');
-    }
+    const response = await readFullCatalog();
+    if (!accountLoaded) return;
     remoteCatalog = response.paginated === true;
+    catalogTail.hidden = true;
     if (remoteCatalog) {
       const initialPage = !savedOnly && !search.value.trim() && sort.value === 'featured' ? response : undefined;
       await renderGifts(false, initialPage);
       return;
     }
+    stopFeed();
+    grid.classList.add('gift-grid');
     shopGifts = parseCatalogItems(response);
-    catalogNote(response, shopGifts.length);
+    catalogNote(response);
+    await renderGifts(false);
   } catch (error) {
-    note.textContent = location.protocol === 'file:' ? 'Для оформления открой витрину через запущенный сервер NOCT.' :
-      messages[error.code] ?? 'Каталог временно недоступен.';
-    if (location.protocol === 'file:') {
-      shopGifts = gifts;
-      const link = document.createElement('a');
-      link.href = 'http://127.0.0.1:3000/';
-      link.textContent = ' Открыть локальную витрину';
-      note.append(link);
-    } else {
-      const retry = document.createElement('button');
-      retry.className = 'noct-action';
-      retry.dataset.variant = 'secondary';
-      retry.type = 'button';
-      retry.textContent = 'Обновить';
-      retry.addEventListener('click', loadCatalog, { once: true });
-      note.append(' ', retry);
+    if (error.status === 401) return requireAccount();
+    note.textContent = messages[error.code] ?? 'Каталог временно недоступен. Попробуй обновить.';
+  } finally {
+    catalogLoading = false;
+    catalogRefresh.disabled = false;
+    if (!feed) {
+      catalogSkeleton.hidden = true;
+      grid.removeAttribute('aria-busy');
     }
   }
-  showAll.hidden = shopGifts.length <= 4;
-  catalogSkeleton.hidden = true;
-  grid.removeAttribute('aria-busy');
-  await renderGifts(false);
 }
 
+const sameGift = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+function reconcileCatalogPage(state, page, response) {
+  const fresh = new Map(parseCatalogItems(response).map(item => [item.slug, item]));
+  const previous = page.items;
+  const cards = page.mounted ? [...page.element.children] : [];
+  page.items = previous.flatMap((item, index) => {
+    const update = fresh.get(item.slug);
+    const card = cards[index];
+    if (!update) {
+      state.gifts.delete(item.slug);
+      if (card?.contains(document.activeElement)) catalogRefresh.focus();
+      card?.remove();
+      markDraftUnavailable(item.slug);
+      return [];
+    }
+    state.gifts.set(item.slug, update);
+    if (card && !sameGift(item, update)) {
+      const focused = card.contains(document.activeElement) && document.activeElement;
+      card.insertAdjacentHTML('beforebegin', giftCard(update, index, false));
+      const replacement = card.previousElementSibling;
+      handleArtwork(replacement);
+      card.remove();
+      if (focused) replacement.querySelector(focused.hasAttribute('data-favorite') ? '[data-favorite]' : '[data-open-gift]')
+        .focus({ preventScroll: true });
+    }
+    return [update];
+  });
+  if (page.items.length !== previous.length) {
+    page.measured = null;
+    if (!page.mounted) reservePageSpace(page);
+  }
+}
+
+let catalogRefreshing = false;
+
+async function refreshAccountCatalog() {
+  if (!accountLoaded || document.hidden || catalogLoading || catalogRefreshing || feed?.loading) return;
+  catalogRefreshing = true;
+  const state = feed;
+  try {
+    if (!state) {
+      const response = await readFullCatalog();
+      if (!accountLoaded || catalogLoading || feed) return;
+      if (response.paginated) {
+        remoteCatalog = true;
+        await renderGifts(false);
+        return;
+      }
+      catalogNote(response);
+      const updated = parseCatalogItems(response);
+      if (!sameGift(updated, shopGifts)) {
+        if (draft && !updated.some(item => item.slug === draft.gift.slug)) markDraftUnavailable(draft.gift.slug);
+        const selection = document.activeElement?.dataset;
+        const focusedGift = grid.contains(document.activeElement) && (selection?.openGift || selection?.favorite);
+        shopGifts = updated;
+        await renderGifts(false);
+        if (focusedGift) {
+          const action = selection.favorite ? 'favorite' : 'open-gift';
+          (grid.querySelector(`[data-${action}="${focusedGift}"]`) ?? catalogRefresh).focus({ preventScroll: true });
+        }
+      }
+      return;
+    }
+    const firstPageVisible = grid.getBoundingClientRect().top >= header.getBoundingClientRect().bottom;
+    if (firstPageVisible && !state.favorites && !modal.open && !grid.contains(document.activeElement)) {
+      const firstPage = await readFullCatalog(new URLSearchParams({ q: state.query, sort: state.sort }), state.abort.signal);
+      if (feed !== state || !accountLoaded) return;
+      catalogNote(firstPage);
+      if (parseCatalogItems(firstPage).some(item => !state.gifts.has(item.slug))) {
+        startFeed({ query: state.query, sort: state.sort, favorites: false }, firstPage);
+        return;
+      }
+    }
+    let remainingChecks = 6;
+    for (const page of catalogPages.values()) {
+      if (!page.near || !page.items.length) continue;
+      const params = new URLSearchParams({ slugs: page.items.map(item => item.slug).join(',') });
+      if (page.mounted && remainingChecks > 0) {
+        const visible = [...page.element.querySelectorAll('[data-open-gift]')].filter(card => {
+          const bounds = card.getBoundingClientRect();
+          return bounds.top < innerHeight && bounds.bottom > 0;
+        }).slice(0, remainingChecks).map(card => card.dataset.openGift);
+        if (visible.length) params.set('verify', visible.join(','));
+        remainingChecks -= visible.length;
+      }
+      const response = await readFullCatalog(params, state.abort.signal);
+      if (feed !== state || !accountLoaded) return;
+      reconcileCatalogPage(state, page, response);
+      catalogNote(response);
+    }
+    showCatalogEmpty(state.gifts.size, state.finished);
+  } catch (error) {
+    if (state?.abort.signal.aborted || !accountLoaded) return;
+    if (error.status === 401) return requireAccount();
+    catalogFreshness.textContent = 'Не удалось обновить каталог. Наличие будет проверено при заказе.';
+  } finally {
+    catalogRefreshing = false;
+    scheduleNextPage();
+  }
+}
+
+catalogRefresh.addEventListener('click', () => { void loadCatalog(); });
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && accountLoaded) void refreshAccountCatalog();
+});
+
 let draft;
+function markDraftUnavailable(slug) {
+  const form = $('#checkout-form');
+  if (draft?.gift.slug !== slug || !modal.open || !form) return;
+  draft.unavailable = true;
+  form.querySelector('button').disabled = true;
+  form.querySelector('.form-feedback').textContent = messages.listing_unavailable;
+}
 function openCheckout(gift, previewOrigin) {
   draft = { gift, key: crypto.randomUUID(), priceNanoTon: gift.priceNanoTon, amount: gift.amountRubKopecks };
   return openModal(giftDetail(gift, `<form id="checkout-form">
@@ -923,6 +1119,7 @@ function openCheckout(gift, previewOrigin) {
 
 async function submitCheckout(form) {
   const current = draft;
+  if (current.unavailable) return;
   const button = form.querySelector('button');
   const feedback = form.querySelector('.form-feedback');
   const telegram = current.gift.source === 'Telegram';
@@ -938,6 +1135,11 @@ async function submitCheckout(form) {
     rememberOrder(order.id);
     if (form.isConnected && modal.open) await showOrder(order.id);
   } catch (error) {
+    if (error.code === 'listing_unavailable') {
+      markDraftUnavailable(current.gift.slug);
+      void refreshAccountCatalog();
+      return;
+    }
     if (error.code === 'price_changed' && Number.isSafeInteger(error.data.amountRubKopecks)) {
       current.priceNanoTon = error.data.priceNanoTon;
       current.amount = error.data.amountRubKopecks;
@@ -1024,8 +1226,10 @@ function quoteDetails() {
 }
 
 function showQuote() {
-  const value = quote ? `1 TON = ${formatRate.format(quote.rate)} ₽` : 'TON / ₽';
-  $('#quote').textContent = value;
+  const rate = quote ? `${formatRate.format(quote.rate)} ₽` : 'TON / ₽';
+  const value = quote ? `1 TON = ${rate}` : rate;
+  $('.quote-unit').hidden = !quote;
+  $('#quote').textContent = rate;
   $('#exchange').title = quoteDetails();
   $('#exchange').setAttribute('aria-label', `Курс Toncoin. ${value}. ${quoteDetails()}`);
   $('#quote-state').className = `quote-state${quote ? (quote.stale ? ' stale' : ' live') : ''}`;
@@ -1050,7 +1254,7 @@ $('#exchange').addEventListener('click', async () => {
 window.addEventListener('scroll', scheduleScrollEffects, { passive: true });
 window.addEventListener('resize', scheduleScrollEffects);
 reducedMotion.addEventListener('change', scheduleScrollEffects);
-loadCatalog();
+if (!accountPage) loadPreview();
 initializeAccount();
 refreshQuote();
 if (uuid.test(lastOrderId ?? '')) $('#last-order').hidden = false;
@@ -1060,3 +1264,4 @@ if (uuid.test(returnedOrderId ?? '')) {
   showOrder(returnedOrderId);
 }
 setInterval(() => { if (!document.hidden) refreshQuote(); }, refreshInterval);
+if (accountPage) setInterval(refreshAccountCatalog, 15_000);

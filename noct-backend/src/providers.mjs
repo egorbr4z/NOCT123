@@ -79,17 +79,25 @@ export function createPortals({ token, fetcher = fetch, now = Date.now }) {
   let catalogUntil = 0;
   let observedAt;
   let loadingCatalog;
+  let invalidatedWhileLoading;
   return {
     list() {
       if (catalog && now() < catalogUntil) return catalog;
-      loadingCatalog ??= search({ limit: '60', sort_by: 'price asc' }).then(items => {
-        catalog = items;
-        const time = now();
-        catalogUntil = time + 30_000;
-        observedAt = new Date(time).toISOString();
-        return items;
-      }).finally(() => { loadingCatalog = undefined; });
+      if (!loadingCatalog) {
+        invalidatedWhileLoading = new Set();
+        loadingCatalog = search({ limit: '60', sort_by: 'price asc' }).then(items => {
+          catalog = items.filter(item => !invalidatedWhileLoading.has(item.id));
+          const time = now();
+          catalogUntil = time + 30_000;
+          observedAt = new Date(time).toISOString();
+          return catalog;
+        }).finally(() => { loadingCatalog = undefined; invalidatedWhileLoading = undefined; });
+      }
       return loadingCatalog;
+    },
+    invalidateListing(id) {
+      invalidatedWhileLoading?.add(id);
+      if (catalog) catalog = catalog.filter(item => item.id !== id);
     },
     catalogObservedAt: () => observedAt,
     async canReceive(id) {

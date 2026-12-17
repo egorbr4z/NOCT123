@@ -88,7 +88,11 @@ test('polling login on port 2053 binds the browser and Telegram sender, expires 
   });
   let time = Date.now();
   let fixture = botFixture();
-  const options = { database: join(directory, 'store.sqlite'), telegramBot: config, now: () => time };
+  const listings = Array.from({ length: 12 }, (_, index) => ({
+    id: 'fragment:gift-' + (index + 1), slug: 'gift-' + (index + 1), priceNanoTon: String((index + 1) * 1_000_000_000)
+  })).reverse();
+  const options = { database: join(directory, 'store.sqlite'), telegramBot: config, now: () => time,
+    readListings: async () => ({ items: listings }), readRate: async () => ({ rate: '100.000' }) };
   api = await listen({ ...options, botFetch: fixture.fetcher });
   const post = (path, cookie, requestOrigin = origin) => api.call(path, {
     method: 'POST', headers: { Origin: requestOrigin, Cookie: cookie ?? '' }
@@ -107,6 +111,10 @@ test('polling login on port 2053 binds the browser and Telegram sender, expires 
   const status = async cookie => (await (await post('/auth/telegram/complete', cookie)).json()).status;
   assert.equal((await post('/auth/telegram', null, 'https://elsewhere.example')).status, 403);
   assert.equal(await readAccount(), null);
+  assert.equal((await api.call('/account/catalog')).status, 401);
+  assert.equal((await api.call('/listings')).status, 401);
+  const preview = await (await api.call('/catalog/preview')).json();
+  assert.deepEqual(preview.items.map(item => item.estimatedPriceRubKopecks), [10000, 30000, 50000, 80000, 100000, 120000]);
   const flow = await begin();
   assert.equal(await status(), 'expired');
   assert.equal(await status(flow.cookie), 'pending');
@@ -121,11 +129,15 @@ test('polling login on port 2053 binds the browser and Telegram sender, expires 
   assert.equal(await status(), 'expired');
   const signedIn = await post('/auth/telegram/complete', flow.cookie);
   const cookie = asCookie(signedIn, '__Host-noct_session');
-  const { status: result, account } = await signedIn.json();
+  const { status: result, account, balanceRubKopecks } = await signedIn.json();
   assert.equal(result, 'signed_in');
+  assert.equal(balanceRubKopecks, 0);
   assert.deepEqual(account, { id: account.id, telegramId: String(user.id), name: user.first_name, username: 'old_name' });
   assert.equal(await status(flow.cookie), 'expired');
   assert.deepEqual(await readAccount(cookie), account);
+  const full = await api.call('/account/catalog', { headers: { Cookie: cookie } });
+  assert.equal(full.status, 200);
+  assert.equal((await full.json()).items.length, 12);
   assert.deepEqual(fixture.calls.find(call => call.method === 'deleteWebhook').body, { drop_pending_updates: false });
 
   await api.close();
@@ -138,6 +150,7 @@ test('polling login on port 2053 binds the browser and Telegram sender, expires 
   const loggedOut = await post('/auth/logout', cookie);
   assert.match(loggedOut.headers.get('set-cookie'), /Max-Age=0/);
   assert.equal(await readAccount(cookie), null);
+  assert.equal((await api.call('/account/catalog', { headers: { Cookie: cookie } })).status, 401);
 
   const blocked = await begin();
   await fixture.reply(blocked.command);
@@ -160,7 +173,7 @@ test('polling login on port 2053 binds the browser and Telegram sender, expires 
   assert.deepEqual(await readAccount(asCookie(updated, '__Host-noct_session')),
     { ...account, name: 'Новое имя', username: 'new_name' });
   const start = await fixture.reply('/start');
-  assert.deepEqual(start.reply_markup.inline_keyboard.map(([button]) => button.url), [origin + '/#gifts', origin + '/?account=open']);
+  assert.deepEqual(start.reply_markup.inline_keyboard.map(([button]) => button.url), [origin + '/#gifts', origin + '/account']);
   assert.equal(await fixture.reply('/start', user, { type: 'group', id: -20 }), null);
 });
 

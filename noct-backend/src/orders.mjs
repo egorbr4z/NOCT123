@@ -11,6 +11,7 @@ export function createOrders(db, { readListing, marketplace, readRate, now = Dat
       request_body TEXT NOT NULL,
       quote TEXT NOT NULL
     ) STRICT;
+    CREATE INDEX IF NOT EXISTS gift_orders_listing ON gift_orders(json_extract(quote, '$.listingId'));
   `);
   const get = db.prepare('SELECT id, request_body FROM gift_orders WHERE idempotency_key = ?');
   const insert = db.prepare(`

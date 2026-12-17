@@ -43,6 +43,10 @@ export function createTelegramAccounts(db, { now = Date.now } = {}) {
       expires_at INTEGER NOT NULL
     ) STRICT;
     CREATE INDEX IF NOT EXISTS customer_session_expiry ON customer_sessions(expires_at);
+    CREATE TABLE IF NOT EXISTS customer_balances (
+      account_id TEXT PRIMARY KEY REFERENCES customer_accounts(id) ON DELETE CASCADE,
+      rub_kopecks INTEGER NOT NULL CHECK (rub_kopecks BETWEEN 0 AND 9007199254740991)
+    ) STRICT;
     CREATE TABLE IF NOT EXISTS telegram_bot_login_flows (
       browser_hash TEXT PRIMARY KEY,
       link_hash TEXT NOT NULL UNIQUE,
@@ -84,6 +88,7 @@ export function createTelegramAccounts(db, { now = Date.now } = {}) {
   const getSession = db.prepare(`SELECT a.id, a.telegram_id AS telegramId, a.display_name AS name, a.username
     FROM customer_sessions AS s JOIN customer_accounts AS a ON a.id = s.account_id
     WHERE s.token_hash = ? AND s.expires_at > ?`);
+  const getBalance = db.prepare('SELECT rub_kopecks FROM customer_balances WHERE account_id = ?');
 
   function transact(work) {
     db.exec('BEGIN IMMEDIATE');
@@ -161,6 +166,9 @@ export function createTelegramAccounts(db, { now = Date.now } = {}) {
     current(header) {
       const hash = cookieHash(header, sessionCookie);
       return hash ? getSession.get(hash, now()) ?? null : null;
+    },
+    balance(accountId) {
+      return getBalance.get(accountId)?.rub_kopecks ?? 0;
     },
     signOut(header) {
       revoke(header);

@@ -1,6 +1,9 @@
 import { randomUUID } from 'node:crypto';
 
 const pageSize = 24;
+export const previewSize = 6;
+export const previewOffsets = count => Array.from({ length: Math.min(previewSize, count) }, (_, index) =>
+  count <= previewSize ? index : Math.round(index * (count - 1) / (previewSize - 1)));
 const sortColumns = new Map([['featured', 'sequence'], ['name', 'name_key'], ['serial', 'serial']]);
 const normalize = value => value.toLowerCase().replaceAll('’', "'");
 
@@ -27,10 +30,16 @@ export function catalogQuery(params) {
   if (slugs && (slugs.length > pageSize || !slugs.every(slug => /^[a-z0-9]{1,80}-[1-9][0-9]{0,15}$/.test(slug)))) {
     throw new TypeError('Invalid catalog slugs');
   }
-  return { sort, cursor, query, slugs };
+  const verify = params.has('verify') ? params.get('verify').split(',') : [];
+  if (verify.length > previewSize || !verify.every(slug => slugs?.includes(slug))) {
+    throw new TypeError('Invalid catalog verification request');
+  }
+  return { sort, cursor, query, slugs, verify };
 }
 
-export function createCatalogIndex(db, upstream, { now = Date.now, pageIntervalMs = 1000, cycleIntervalMs = 60_000 } = {}) {
+export function createCatalogIndex(db, upstream, {
+  now = Date.now, pageIntervalMs = 1000, cycleIntervalMs = 60_000, verifyListing
+} = {}) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS telegram_catalog_items (
       sequence INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -73,6 +82,10 @@ export function createCatalogIndex(db, upstream, { now = Date.now, pageIntervalM
       db.exec('ALTER TABLE telegram_catalog_items ADD COLUMN available_in_ton INTEGER NOT NULL DEFAULT 1');
     }
   });
+  // Telegram returns nanoTON as a decimal string. Compare length before the digits to keep the full precision.
+  const price = "json_extract(payload, '$.priceNanoTon')";
+  db.exec(`CREATE INDEX IF NOT EXISTS telegram_catalog_price ON telegram_catalog_items
+    (length(${price}), ${price}, sequence) WHERE available_in_ton = 1`);
 
   const upsert = db.prepare(`INSERT INTO telegram_catalog_items
     (id, slug, name_key, serial, collection, scan, payload, available_in_ton) VALUES (?, ?, ?, ?, ?, ?, ?, 1)
@@ -85,6 +98,12 @@ export function createCatalogIndex(db, upstream, { now = Date.now, pageIntervalM
   const state = db.prepare('SELECT observed_at, complete FROM telegram_catalog_state WHERE slot = 1');
   const observe = db.prepare(`INSERT INTO telegram_catalog_state VALUES (1, ?, ?)
     ON CONFLICT(slot) DO UPDATE SET observed_at=excluded.observed_at, complete=max(complete, excluded.complete)`);
+  const countAvailable = db.prepare('SELECT count(*) AS total FROM telegram_catalog_items WHERE available_in_ton = 1');
+  const atPriceOffset = db.prepare(`SELECT payload FROM telegram_catalog_items WHERE available_in_ton = 1
+    ORDER BY length(${price}), ${price}, sequence LIMIT 1 OFFSET ?`);
+  const isAvailable = db.prepare('SELECT 1 FROM telegram_catalog_items WHERE id = ? AND available_in_ton = 1');
+  const updateChecked = db.prepare(`UPDATE telegram_catalog_items SET payload = ?, name_key = ?, serial = ?
+    WHERE id = ? AND available_in_ton = 1`);
 
   function save(items, collection, scan) {
     for (const item of items) {
@@ -96,11 +115,71 @@ export function createCatalogIndex(db, upstream, { now = Date.now, pageIntervalM
   let scan;
   let running = false;
   let timer;
+  let scheduledAt = 0;
+  let nextScanAt = 0;
+  let nextCheckAt = 0;
   let healthy = true;
+  let pageInvalidations;
+  const pendingChecks = new Set();
+  const lastChecked = new Map();
+  const checkInterval = pageIntervalMs * 4;
+
+  function observation(metadata = state.get()) {
+    return {
+      observedAt: metadata ? new Date(metadata.observed_at).toISOString() : null,
+      stale: !healthy || Boolean(metadata && now() - metadata.observed_at > 120_000)
+    };
+  }
+
+  function schedule(delay) {
+    scheduledAt = Date.now() + delay;
+    timer = setTimeout(() => {
+      timer = undefined;
+      void refresh();
+    }, delay).unref();
+  }
+
+  function track(items) {
+    if (!verifyListing) return;
+    const time = Date.now();
+    for (const { id } of items) {
+      if (pendingChecks.size >= 48) break;
+      if (time - (lastChecked.get(id) ?? 0) >= 60_000) pendingChecks.add(id);
+    }
+    const next = Math.max(time + pageIntervalMs, nextCheckAt);
+    if (pendingChecks.size && healthy && timer && next < scheduledAt) {
+      clearTimeout(timer);
+      schedule(next - time);
+    }
+  }
+
+  async function checkListing(id, time) {
+    pendingChecks.delete(id);
+    if (!isAvailable.get(id)) return;
+    nextCheckAt = time + checkInterval;
+    lastChecked.delete(id);
+    lastChecked.set(id, time);
+    if (lastChecked.size > 256) lastChecked.delete(lastChecked.keys().next().value);
+    const item = await verifyListing(id.slice('telegram:'.length));
+    if (!running) return;
+    if (!item) hideItem.run(id);
+    else if (item.id === id) updateChecked.run(JSON.stringify(item), normalize(item.name), item.serial, id);
+  }
 
   async function refresh() {
     let delay = pageIntervalMs;
     try {
+      const time = Date.now();
+      if (pendingChecks.size && time >= nextCheckAt) {
+        await checkListing(pendingChecks.values().next().value, time);
+        healthy = true;
+        return;
+      }
+      if (!queue && time < nextScanAt) {
+        delay = nextScanAt - time;
+        if (pendingChecks.size) delay = Math.min(delay, Math.max(pageIntervalMs, nextCheckAt - time));
+        return;
+      }
       if (!queue) {
         const collections = await upstream.collections();
         if (!running) return;
@@ -110,6 +189,7 @@ export function createCatalogIndex(db, upstream, { now = Date.now, pageIntervalM
       }
       const current = queue[0];
       if (current) {
+        pageInvalidations = new Set();
         const { items, excludedIds = [], nextOffset } = await upstream.page(current.id, current.offset);
         if (!running) return;
         if (nextOffset && (current.offset === nextOffset || current.seen.has(nextOffset))) {
@@ -118,7 +198,7 @@ export function createCatalogIndex(db, upstream, { now = Date.now, pageIntervalM
           throw new Error('Telegram returned a repeating catalog cursor');
         }
         transact(() => {
-          save(items, current.id.toString(), scan);
+          save(items.filter(item => !pageInvalidations.has(item.id)), current.id.toString(), scan);
           for (const id of excludedIds) hideItem.run(id);
           if (!nextOffset) removeMissing.run(current.id.toString(), scan);
           observe.run(now(), 0);
@@ -137,6 +217,8 @@ export function createCatalogIndex(db, upstream, { now = Date.now, pageIntervalM
         });
         queue = undefined;
         delay = cycleIntervalMs;
+        nextScanAt = Date.now() + cycleIntervalMs;
+        if (pendingChecks.size) delay = Math.min(delay, Math.max(pageIntervalMs, nextCheckAt - Date.now()));
       }
       healthy = true;
     } catch (error) {
@@ -145,7 +227,8 @@ export function createCatalogIndex(db, upstream, { now = Date.now, pageIntervalM
       healthy = false;
       console.warn('Telegram catalog refresh:', error.message);
     } finally {
-      if (running) timer = setTimeout(refresh, delay).unref();
+      pageInvalidations = undefined;
+      if (running) schedule(delay);
     }
   }
 
@@ -158,7 +241,18 @@ export function createCatalogIndex(db, upstream, { now = Date.now, pageIntervalM
       running = false;
       clearTimeout(timer);
     },
-    read({ sort, cursor, query, slugs }) {
+    invalidate(id) {
+      pageInvalidations?.add(id);
+      hideItem.run(id);
+    },
+    preview() {
+      const { total } = countAvailable.get();
+      return {
+        ...observation(),
+        items: previewOffsets(total).map(offset => JSON.parse(atPriceOffset.get(offset).payload))
+      };
+    },
+    read({ sort, cursor, query, slugs, verify = [] }) {
       const column = sortColumns.get(sort);
       const clauses = ['available_in_ton = 1'];
       const args = [];
@@ -188,12 +282,16 @@ export function createCatalogIndex(db, upstream, { now = Date.now, pageIntervalM
       const page = rows.slice(0, pageSize);
       const last = page.at(-1);
       const next = last ? { sort, key: last.sort_key, sequence: last.sequence } : cursor;
+      const items = page.map(row => JSON.parse(row.payload));
+      if (verify.length) {
+        const bySlug = new Map(items.map(item => [item.sourceId, item]));
+        track(verify.map(slug => bySlug.get(slug)).filter(Boolean));
+      }
       return {
-        items: page.map(row => JSON.parse(row.payload)),
+        items,
         nextCursor: next && (more || waiting) ? Buffer.from(JSON.stringify(next)).toString('base64url') : null,
         waiting,
-        observedAt: metadata ? new Date(metadata.observed_at).toISOString() : null,
-        stale: !healthy || Boolean(metadata && now() - metadata.observed_at > 120_000)
+        ...observation(metadata)
       };
     }
   };

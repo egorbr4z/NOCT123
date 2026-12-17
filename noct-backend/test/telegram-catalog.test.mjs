@@ -113,6 +113,28 @@ test('Telegram index serves requests during a flood wait without additional RPCs
   }
 });
 
+test('Telegram preview covers the price range and a checked sold listing disappears from the index', async t => {
+  const db = new DatabaseSync(':memory:');
+  const items = Array.from({ length: 12 }, (_, i) => ({
+    id: `telegram:InstantRamen-${i + 1}`, sourceId: `instantramen-${i + 1}`, name: 'Instant Ramen', serial: i + 1,
+    priceNanoTon: String((i + 1) * 1_000_000_000)
+  })).reverse();
+  const checked = [];
+  const index = createCatalogIndex(db, { collections: () => [11], page: () => ({ items }) }, {
+    pageIntervalMs: 5, verifyListing: async slug => { checked.push(slug); return null; }
+  });
+  t.after(() => { index.stop(); db.close(); });
+  index.start();
+  for (let attempt = 0; attempt < 30 && !index.preview().items.length; attempt++) await sleep(5);
+  assert.deepEqual(index.preview().items.map(item => item.serial), [1, 3, 5, 8, 10, 12]);
+  const query = catalogQuery(new URLSearchParams({ slugs: 'instantramen-1', verify: 'instantramen-1' }));
+  assert.equal(index.read(query).items.length, 1);
+  for (let attempt = 0; attempt < 30 && index.preview().items[0]?.serial === 1; attempt++) await sleep(5);
+  assert.deepEqual(checked, ['InstantRamen-1']);
+  assert.deepEqual(index.read(query).items, []);
+  assert.equal(index.preview().items[0].serial, 2);
+});
+
 test('Telegram listings appear with ruble prices but checkout is disabled', async t => {
   const catalog = createTelegramCatalog({
     async call(method) { return { gifts: [method._ === 'payments.getStarGifts' ? collection : gift] }; }

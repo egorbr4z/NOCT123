@@ -107,6 +107,7 @@ test('Telegram checkout holds one lot and sends to the confirmed account only on
   const order = await flow.call('/orders', { listingId: listing.id, recipient: '@recipient',
     expectedPriceNanoTon: listing.priceNanoTon, expectedAmountRubKopecks: flow.item.amountRubKopecks });
   assert.equal(order.status, 201);
+  assert.deepEqual((await flow.call('/checkout/listings')).body.items, []);
   const conflict = await flow.call('/orders/' + order.body.id + '/payment', {});
   assert.deepEqual(conflict, { status: 409, body: { error: 'listing_checkout_pending' } });
   await flow.webhook();
@@ -120,6 +121,12 @@ test('Telegram checkout holds one lot and sends to the confirmed account only on
 
 test('checkout verifies the notification and buys and sends exactly once', async t => {
   const flow = await fixture(t);
+  const next = await flow.call('/orders', { listingId: flow.item.id, recipientTelegramId: 45678,
+    expectedPriceNanoTon: flow.item.priceNanoTon, expectedAmountRubKopecks: flow.item.amountRubKopecks });
+  assert.equal(next.status, 201);
+  assert.deepEqual(await flow.call('/orders/' + next.body.id + '/payment', {}),
+    { status: 409, body: { error: 'listing_checkout_pending' } });
+  assert.deepEqual((await flow.call('/checkout/listings')).body.items, []);
   assert.equal((await flow.call(flow.adminPath)).status, 401);
   assert.equal((await flow.webhook(false)).status, 403);
   await flow.webhook();
@@ -136,6 +143,22 @@ test('checkout verifies the notification and buys and sends exactly once', async
     'payment_starting', 'payment_pending', 'queued', 'purchasing',
     'purchased', 'sending', 'delivering', 'delivered'
   ]);
+});
+
+test('a Telegram gift sold externally after invoicing is sent to review without buying it', async t => {
+  const listing = {
+    id: 'telegram:InstantRamen-42', title: 'Instant Ramen', priceNanoTon: '8000000000', saleEndsAt: null
+  };
+  let available = true;
+  const flow = await fixture(t, { telegram: {
+    source: 'Telegram', list: () => [listing], lookup: () => available ? listing : null,
+    resolveRecipient: username => ({ username, userId: 12345 }), prepare: () => ({}),
+    buyForRecipient: () => assert.fail('A sold gift must not be purchased')
+  } });
+  available = false;
+  flow.gateway.confirm(flow.providerPaymentId);
+  await flow.webhook();
+  assert.equal((await flow.waitFor('needs_review')).reviewReason, 'listing_unavailable');
 });
 
 test('ambiguous purchase is not retried or refunded', async t => {

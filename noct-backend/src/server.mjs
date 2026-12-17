@@ -15,7 +15,7 @@ import { createPortals, uuid } from './providers.mjs';
 import { createAnore } from './anore.mjs';
 import { createDemo } from './demo.mjs';
 import { createTelegramMarketplace, telegramConfig } from './telegram-catalog.mjs';
-import { catalogQuery, createCatalogIndex } from './catalog-index.mjs';
+import { catalogQuery, createCatalogIndex, previewOffsets } from './catalog-index.mjs';
 import { createTelegramAccounts } from './telegram-login.mjs';
 import { createTelegramBot, telegramBotConfig } from './telegram-bot.mjs';
 
@@ -81,7 +81,21 @@ export function createApi({
 } = {}) {
   if (database !== ':memory:') mkdirSync(dirname(database), { recursive: true });
   const db = new DatabaseSync(database);
-  const catalogIndex = marketplace?.catalog && createCatalogIndex(db, marketplace.catalog, { now });
+  const catalogIndex = marketplace?.catalog && createCatalogIndex(db, marketplace.catalog, {
+    now, verifyListing: marketplace.lookup && (slug => marketplace.lookup(slug))
+  });
+  function invalidateListing(id) {
+    catalogIndex?.invalidate(id);
+    marketplace?.invalidateListing?.(id);
+  }
+  const checkoutMarketplace = marketplace?.lookup ? {
+    ...marketplace,
+    async lookup(slug) {
+      const listing = await marketplace.lookup(slug);
+      if (!listing) invalidateListing(`${marketplace.source === 'Telegram' ? 'telegram' : 'portals'}:${slug}`);
+      return listing;
+    }
+  } : marketplace;
   db.exec(`
     PRAGMA busy_timeout = 3000;
     CREATE TABLE IF NOT EXISTS username_requests (
@@ -97,6 +111,7 @@ export function createApi({
     ON CONFLICT (desired_name, telegram_contact) DO NOTHING
   `);
   const accounts = telegramBot && createTelegramAccounts(db, { now });
+  const protectedStoreCatalog = Boolean(accounts || (frontendFile && !demo && !simulatePayments));
   const bot = telegramBot && createTelegramBot(telegramBot, { accounts, fetcher: botFetch });
   const find = db.prepare(`
     SELECT id, desired_name AS username, created_at AS createdAt
@@ -111,9 +126,11 @@ export function createApi({
     return Number(price);
   };
   const lookupOrder = id => commerce?.orderStatus(id) ?? payments.orderStatus(id);
-  const placeOrder = createOrders(db, { readListing, readRate, marketplace, now, lookupOrder, priceRub });
+  const placeOrder = createOrders(db, { readListing, readRate, marketplace: checkoutMarketplace, now, lookupOrder, priceRub });
   const payments = createPayments(db, { readListing, now });
-  const commerce = gateway && marketplace && createCommerce(db, { gateway, marketplace, demo, now });
+  const commerce = gateway && marketplace && createCommerce(db, {
+    gateway, marketplace: checkoutMarketplace, demo, now, onListingSold: invalidateListing
+  });
   const usernameRequests = db.prepare(`SELECT id, desired_name AS username, telegram_contact AS telegramContact,
     created_at AS createdAt FROM username_requests ORDER BY created_at DESC LIMIT 100`);
   const adminHeader = adminToken && Buffer.from('Bearer ' + adminToken);
@@ -121,6 +138,58 @@ export function createApi({
     if (!adminHeader) return false;
     const value = Buffer.from(request.headers.authorization ?? '');
     return value.length === adminHeader.length && timingSafeEqual(value, adminHeader);
+  }
+
+  async function fragmentCatalog() {
+    const [catalog, rate] = await Promise.all([readListings(), readRate()]);
+    if (!catalog) throw new HttpError(503, 'marketplace_unavailable');
+    if (!rate || rate.stale) throw new HttpError(503, 'rate_unavailable');
+    return {
+      source: 'Fragment', observedAt: catalog.observedAt, rate,
+      items: catalog.items.map(item => ({
+        ...item,
+        estimatedPriceRubKopecks: convertToKopecks(item.priceNanoTon, rate.rate)
+      }))
+    };
+  }
+
+  async function checkoutCatalog(params, preview = false) {
+    let query;
+    if (catalogIndex && !preview) {
+      try { query = catalogQuery(params); }
+      catch { throw new HttpError(422, 'invalid_catalog_query'); }
+    }
+    const [catalog, rate] = await Promise.all([
+      Promise.resolve().then(async () => {
+        if (catalogIndex) return preview ? catalogIndex.preview() : catalogIndex.read(query);
+        return { items: await marketplace.list(), observedAt: marketplace.catalogObservedAt?.() };
+      }).catch(error => {
+        console.warn('Marketplace catalog:', error.message);
+        return null;
+      }),
+      readRate()
+    ]);
+    if (!catalog) throw new HttpError(503, 'marketplace_unavailable');
+    if (!rate || rate.stale) throw new HttpError(503, 'rate_unavailable');
+    return {
+      source: marketplace.source ?? 'Portals', mode: demo ? 'demo' : commerce ? 'live' : 'catalog',
+      rate, observedAt: catalogIndex ? catalog.observedAt : catalog.observedAt ?? new Date(now()).toISOString(),
+      ...(catalogIndex && !preview && { paginated: true, nextCursor: catalog.nextCursor, waiting: catalog.waiting }),
+      ...(catalog.stale && { stale: true }),
+      items: catalog.items.filter(item => !commerce?.holdsListing(item.id))
+        .map(item => ({ ...item, amountRubKopecks: priceRub(item.priceNanoTon, rate.rate) }))
+    };
+  }
+
+  function publicPreview(catalog) {
+    const price = item => item.amountRubKopecks ?? item.estimatedPriceRubKopecks;
+    const sorted = catalog.items.filter(item => Number.isSafeInteger(price(item)) && price(item) > 0)
+      .sort((a, b) => price(a) - price(b));
+    return {
+      source: catalog.source, observedAt: catalog.observedAt, stale: Boolean(catalog.stale),
+      exactPreview: ['demo', 'live'].includes(catalog.mode),
+      items: previewOffsets(sorted.length).map(offset => sorted[offset])
+    };
   }
   let activeWork;
   const timer = commerce && setInterval(() => {
@@ -134,7 +203,7 @@ export function createApi({
     try {
       const url = new URL(request.url, 'http://localhost');
       const path = url.pathname;
-      if (frontendFile && path === '/' && ['GET', 'HEAD'].includes(request.method)) {
+      if (frontendFile && ['/', '/account', '/account/'].includes(path) && ['GET', 'HEAD'].includes(request.method)) {
         const html = await readFile(frontendFile);
         response.writeHead(200, {
           'Content-Type': 'text/html; charset=utf-8',
@@ -143,7 +212,8 @@ export function createApi({
         }).end(request.method === 'HEAD' ? undefined : html);
         return;
       }
-      const privateRoute = path === '/api/v1/account' || path.startsWith('/api/v1/auth/');
+      const privateRoute = path === '/api/v1/account' || path.startsWith('/api/v1/account/') || path.startsWith('/api/v1/auth/') ||
+        (protectedStoreCatalog && ['/api/v1/listings', '/api/v1/checkout/listings'].includes(path));
       if (frontendOrigin && request.headers.origin === frontendOrigin && !path.includes('/admin/') && !privateRoute) {
         response.setHeader('Access-Control-Allow-Origin', frontendOrigin);
         response.setHeader('Vary', 'Origin');
@@ -163,6 +233,8 @@ export function createApi({
         '/api/v1/rates/ton-rub': 'GET',
         '/api/v1/username-requests': 'POST',
         '/api/v1/account': 'GET',
+        '/api/v1/account/catalog': 'GET',
+        '/api/v1/catalog/preview': 'GET',
         ...(accounts && {
           '/api/v1/auth/telegram': 'POST',
           '/api/v1/auth/telegram/complete': 'POST',
@@ -192,7 +264,22 @@ export function createApi({
 
       if (path === '/health') return json(response, 200, { status: 'ok' });
       if (path === '/api/v1/account') {
-        return json(response, 200, { enabled: Boolean(accounts), account: accounts?.current(request.headers.cookie) ?? null });
+        const account = accounts?.current(request.headers.cookie) ?? null;
+        return json(response, 200, {
+          enabled: Boolean(accounts), account, ...(account && { balanceRubKopecks: accounts.balance(account.id) }),
+          ...(demo && !accounts && { demoAccess: true })
+        });
+      }
+      if (path === '/api/v1/catalog/preview') {
+        const catalog = marketplace ? await checkoutCatalog(url.searchParams, true) : await fragmentCatalog();
+        return json(response, 200, publicPreview(catalog));
+      }
+      if (path === '/api/v1/account/catalog') {
+        if (!(demo && !accounts) && !accounts?.current(request.headers.cookie)) throw new HttpError(401, 'account_required');
+        return json(response, 200, marketplace ? await checkoutCatalog(url.searchParams) : await fragmentCatalog());
+      }
+      if (protectedStoreCatalog && ['/api/v1/listings', '/api/v1/checkout/listings'].includes(path) && !accounts?.current(request.headers.cookie)) {
+        throw new HttpError(401, 'account_required');
       }
       if (path.startsWith('/api/v1/auth/') && request.headers.origin !== telegramBot.origin) {
         throw new HttpError(403, 'invalid_origin');
@@ -208,6 +295,7 @@ export function createApi({
       if (path === '/api/v1/auth/telegram/complete') {
         const { cookies, ...result } = accounts.finish(request.headers.cookie);
         if (cookies) response.setHeader('Set-Cookie', cookies);
+        if (result.account) result.balanceRubKopecks = accounts.balance(result.account.id);
         return json(response, 200, result);
       }
       if (path === '/api/v1/auth/logout') {
@@ -244,42 +332,10 @@ export function createApi({
         return json(response, 200, rate);
       }
       if (path === '/api/v1/listings') {
-        const [catalog, rate] = await Promise.all([readListings(), readRate()]);
-        if (!catalog) throw new HttpError(503, 'marketplace_unavailable');
-        if (!rate || rate.stale) throw new HttpError(503, 'rate_unavailable');
-        return json(response, 200, {
-          source: 'Fragment',
-          observedAt: catalog.observedAt,
-          rate,
-          items: catalog.items.map(item => ({
-            ...item,
-            estimatedPriceRubKopecks: convertToKopecks(item.priceNanoTon, rate.rate)
-          }))
-        });
+        return json(response, 200, await fragmentCatalog());
       }
       if (path === '/api/v1/checkout/listings') {
-        let query;
-        if (catalogIndex) {
-          try { query = catalogQuery(url.searchParams); }
-          catch { throw new HttpError(422, 'invalid_catalog_query'); }
-        }
-        const [catalog, rate] = await Promise.all([
-          Promise.resolve().then(async () => catalogIndex ? catalogIndex.read(query) : {
-            items: await marketplace.list(), observedAt: marketplace.catalogObservedAt?.()
-          }).catch(error => {
-            console.warn('Marketplace catalog:', error.message);
-            return null;
-          }), readRate()
-        ]);
-        if (!catalog) throw new HttpError(503, 'marketplace_unavailable');
-        if (!rate || rate.stale) throw new HttpError(503, 'rate_unavailable');
-        return json(response, 200, {
-          source: marketplace.source ?? 'Portals', mode: demo ? 'demo' : commerce ? 'live' : 'catalog',
-          rate, observedAt: catalogIndex ? catalog.observedAt : catalog.observedAt ?? new Date(now()).toISOString(),
-          ...(catalogIndex && { paginated: true, nextCursor: catalog.nextCursor, waiting: catalog.waiting }),
-          ...(catalog.stale && { stale: true }),
-          items: catalog.items.map(item => ({ ...item, amountRubKopecks: priceRub(item.priceNanoTon, rate.rate) }))
-        });
+        return json(response, 200, await checkoutCatalog(url.searchParams));
       }
 
       const isAnore = path === '/api/v1/webhooks/anore';
