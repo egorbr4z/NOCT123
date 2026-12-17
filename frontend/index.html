@@ -63,6 +63,10 @@
         </div>
         <a class="noct-action" data-variant="secondary" href="/account">Весь каталог</a>
       </div>
+      <form class="preview-search" action="/account" id="preview-search">
+        <label class="search"><span data-icon="search"></span><input name="q" type="search" placeholder="Поиск подарков" aria-label="Поиск подарков" maxlength="100"></label>
+        <button class="noct-action" type="submit">Найти</button>
+      </form>
       <div class="gift-grid" id="preview-grid"></div>
     </section>
 
@@ -113,7 +117,7 @@
       </div>
       <div class="toolbar">
         <div class="catalog-controls">
-          <label class="search"><span data-icon="search"></span><input id="search" type="search" placeholder="Поиск подарков" aria-label="Поиск подарков"></label>
+          <label class="search"><span data-icon="search"></span><input id="search" type="search" placeholder="Поиск подарков" aria-label="Поиск подарков" maxlength="100"></label>
           <label class="sort"><span data-icon="sort"></span><select id="sort" aria-label="Сортировка"><option value="featured">По умолчанию</option><option value="name">По названию</option><option value="serial">По номеру</option></select><span class="chevron" data-icon="chevron"></span></label>
         </div>
       </div>

@@ -7,6 +7,11 @@ export const previewOffsets = count => Array.from({ length: Math.min(previewSize
 const sortColumns = new Map([['featured', 'sequence'], ['name', 'name_key'], ['serial', 'serial']]);
 const normalize = value => value.toLowerCase().replaceAll('’', "'");
 
+function normalizeQuery(value) {
+  const link = /^(?:https?:\/\/)?t\.me\/nft\/([a-z0-9]+-[0-9]+)(?:[/?#].*)?$/i.exec(value.trim());
+  return normalize(link?.[1] ?? value).replace(/#\s*(?=\d)/g, ' ').trim().replace(/\s+/g, ' ').slice(0, 100);
+}
+
 function decodeCursor(cursor, sort) {
   if (!cursor) return null;
   if (!/^[\w-]{1,2048}$/.test(cursor)) throw new TypeError('Invalid catalog cursor');
@@ -25,7 +30,7 @@ export function catalogQuery(params) {
   const sort = params.get('sort') ?? 'featured';
   if (!sortColumns.has(sort)) throw new TypeError('Invalid catalog sort');
   const cursor = decodeCursor(params.get('cursor'), sort);
-  const query = normalize((params.get('q') ?? '').trim().replace(/^#/, '').slice(0, 100));
+  const query = normalizeQuery(params.get('q') ?? '');
   const slugs = params.has('slugs') ? params.get('slugs').split(',') : null;
   if (slugs && (slugs.length > pageSize || !slugs.every(slug => /^[a-z0-9]{1,80}-[1-9][0-9]{0,15}$/.test(slug)))) {
     throw new TypeError('Invalid catalog slugs');
@@ -266,8 +271,8 @@ export function createCatalogIndex(db, upstream, {
         }
       }
       if (query) {
-        clauses.push("instr(name_key || ' ' || serial, ?) > 0");
-        args.push(query);
+        clauses.push("(instr(name_key || ' ' || serial, ?) > 0 OR instr(slug, ?) > 0)");
+        args.push(query, query);
       }
       if (slugs) {
         clauses.push('slug IN (SELECT value FROM json_each(?))');

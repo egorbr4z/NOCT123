@@ -119,7 +119,9 @@ h2 { font-size: clamp(2rem, 3.75vw, 3.25rem); line-height: 1.08; letter-spacing:
 }
 .section-head p { margin-top: var(--space-2); color: var(--text-muted); }
 .toolbar { margin-bottom: var(--space-4); }
-.catalog-controls { display: flex; align-items: stretch; gap: var(--space-3); }
+.catalog-controls, .preview-search { display: flex; align-items: stretch; gap: var(--space-3); }
+.preview-search { max-width: 448px; margin-bottom: var(--space-4); }
+.preview-search .search { flex: 1; }
 .search, .sort {
   border: 1px solid var(--border);
   background: var(--surface);

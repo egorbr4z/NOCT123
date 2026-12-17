@@ -153,6 +153,12 @@ test('Telegram listings appear with ruble prices but checkout is disabled', asyn
   assert.equal(mode, 'catalog');
   assert.equal(paginated, true);
   assert.equal(item.amountRubKopecks, 47125);
+  for (const q of ['Instant Ramen', '#42', 'Instant  Ramen #42', 'instantramen-42', 'https://t.me/nft/InstantRamen-42?single']) {
+    const response = await fetch(base + '/checkout/listings?' + new URLSearchParams({ q }));
+    assert.deepEqual((await response.json()).items.map(gift => gift.id), [item.id], q);
+  }
+  const missing = await fetch(base + '/checkout/listings?' + new URLSearchParams({ q: 'Instant Ramen #43' }));
+  assert.deepEqual((await missing.json()).items, []);
   const order = await fetch(base + '/orders', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'Idempotency-Key': 'test-telegram-order' },
